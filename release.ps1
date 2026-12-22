@@ -15,17 +15,32 @@ $ErrorActionPreference = "Stop"
 
 # --- Central Paths (edit once if folders ever move) ---
 $LauncherRoot = $PSScriptRoot
-$WorkspaceRoot = Split-Path -Parent $LauncherRoot
 $LauncherCsproj = Join-Path $LauncherRoot "StrongholdLauncher\StrongholdLauncher.csproj"
 $PublisherCsproj = Join-Path $LauncherRoot "StrongholdLauncher.Publisher\StrongholdLauncher.Publisher.csproj"
 $PublisherExe = Join-Path $LauncherRoot "StrongholdLauncher.Publisher\bin\Release\net8.0\StrongholdLauncher.Publisher.exe"
 $DistDir = Join-Path $LauncherRoot "dist"
 $IssPath = Join-Path $LauncherRoot "installer.iss"
-$GameSourceDir = "G:\Stronghold Legends Defenetive Edition"
-$ApiRootDir = "H:\Projects\AppUpdaterApi\AppUpdaterApi"
-$GameRepoDir = Join-Path $ApiRootDir "GameRepo\strongholdlegends"
-$PrivateKeyPath = "H:\Keys\StrongholdLegends\release.private.key"
-$CacheBuilderPath = Join-Path $WorkspaceRoot "_remaster\tools\cache_builder.exe"
+$ConfigPath = Join-Path $LauncherRoot "release.config.json"
+
+$ReleaseConfig = $null
+if (Test-Path -LiteralPath $ConfigPath) {
+    $ReleaseConfig = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
+}
+
+function Get-ConfigValue([string]$name, [string]$defaultValue = "") {
+    if ($ReleaseConfig -and -not [string]::IsNullOrWhiteSpace($ReleaseConfig.$name)) {
+        return $ReleaseConfig.$name.Trim()
+    }
+    return $defaultValue
+}
+
+function Require-ConfigValue([string]$name) {
+    $val = Get-ConfigValue $name
+    if ([string]::IsNullOrWhiteSpace($val)) {
+        throw "Missing '$name' in release.config.json. Copy release.config.example.json to release.config.json and configure your local paths."
+    }
+    return $val
+}
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
@@ -160,6 +175,8 @@ function Build-LauncherPackage {
 
 function Publish-LauncherUpdate {
     param([string]$ver, [bool]$isMand, [string]$minVer, [string]$notesPath, [bool]$interactive)
+    $ApiRootDir = Require-ConfigValue "apiRootDir"
+    $ServerDisplayUrl = Get-ConfigValue "serverDisplayUrl" "your updater server"
     Ensure-PublisherBuilt
     $cur = Get-CurrentCsprojVersion
 
@@ -214,7 +231,7 @@ function Publish-LauncherUpdate {
 
     Write-Host ""
     Write-Host "=== NEXT STEP ===" -ForegroundColor Yellow
-    Write-Host "Extract $uploadZip into the AppUpdaterApi root folder on https://updater.alcatrack.ir !" -ForegroundColor White
+    Write-Host "Extract $uploadZip into the AppUpdaterApi root folder on $ServerDisplayUrl !" -ForegroundColor White
     Write-Host "Remember: end-users only download ~500 KB (changed DLLs only)!" -ForegroundColor DarkCyan
     $revealPath = if (-not $NoPackZip -and (Test-Path $uploadZip)) { $uploadZip } else { Join-Path $ApiRootDir "HostedUpdates\strongholdlauncher" }
     Reveal-InExplorer $revealPath
@@ -222,6 +239,13 @@ function Publish-LauncherUpdate {
 
 function Publish-GameUpdate {
     param([string]$ver, [bool]$isMand, [string]$minVer, [string]$notesPath, [bool]$interactive)
+    $GameSourceDir = Require-ConfigValue "gameSourceDir"
+    $ApiRootDir = Require-ConfigValue "apiRootDir"
+    $GameRepoSubPath = Get-ConfigValue "gameRepoSubPath" "GameRepo\strongholdlegends"
+    $GameRepoDir = Join-Path $ApiRootDir $GameRepoSubPath
+    $PrivateKeyPath = Require-ConfigValue "privateKeyPath"
+    $CacheBuilderPath = Get-ConfigValue "cacheBuilderPath"
+    $ServerDisplayUrl = Get-ConfigValue "serverDisplayUrl" "your updater server"
     Ensure-PublisherBuilt
     if (-not (Test-Path $GameSourceDir)) { throw "Game source not found: $GameSourceDir" }
     if (-not (Test-Path $PrivateKeyPath)) { throw "Private signing key not found: $PrivateKeyPath" }
@@ -254,7 +278,7 @@ function Publish-GameUpdate {
         "--key", $PrivateKeyPath,
         "--level", "6"
     )
-    if (Test-Path $CacheBuilderPath) { $cliArgs += @("--cache-builder", $CacheBuilderPath) }
+    if ($CacheBuilderPath -and (Test-Path $CacheBuilderPath)) { $cliArgs += @("--cache-builder", $CacheBuilderPath) }
     if ($notesPath -and (Test-Path $notesPath)) { $cliArgs += @("--notes", $notesPath) }
     if ($isMand) { $cliArgs += "--mandatory" }
     if (-not [string]::IsNullOrWhiteSpace($minVer)) { $cliArgs += @("--min-version", $minVer) }
@@ -298,7 +322,7 @@ function Publish-GameUpdate {
     if ($interactive -and $notesPath -and (Test-Path $notesPath)) { Remove-Item $notesPath -Force -ErrorAction SilentlyContinue }
     Write-Host ""
     Write-Host "=== NEXT STEP ===" -ForegroundColor Yellow
-    Write-Host "Extract server_upload_game_v${ver}.zip into GameRepo\strongholdlegends\ on https://updater.alcatrack.ir !" -ForegroundColor White
+    Write-Host "Extract server_upload_game_v${ver}.zip into $GameRepoSubPath\ on $ServerDisplayUrl !" -ForegroundColor White
     Write-Host "NEVER upload release.private.key!" -ForegroundColor Red
     $revealPath = if (-not $NoPackZip -and $uploadZip -and (Test-Path $uploadZip)) { $uploadZip } else { Join-Path $GameRepoDir "manifests" }
     Reveal-InExplorer $revealPath
@@ -315,7 +339,7 @@ if ($Action -eq "menu") {
     Write-Host "  [1] Build Initial Launcher Package (Self-Contained win-x64 ZIP / Setup.exe)"
     Write-Host "  [2] Publish Launcher Update (Optional or Mandatory -> 1-file server ZIP)"
     Write-Host "  [3] Publish Game Release / Delta Update (Signed Ed25519 -> 1-file server ZIP)"
-    Write-Host "  [4] Open Output Folder (_launcher\dist)"
+    Write-Host "  [4] Open Output Folder (dist)"
     Write-Host "  [0] Exit"
     Write-Host ""
     $choice = Read-Host "Choose an option"

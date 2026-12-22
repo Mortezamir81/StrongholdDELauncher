@@ -11,6 +11,7 @@
     <AssemblyName>StrongholdLegendsLauncher</AssemblyName>
     <Version>1.0.0</Version>
     <Product>Stronghold Legends Definitive Launcher</Product>
+    <Description>Pure WPF game launcher and delta updater for Stronghold Legends Definitive Remaster.</Description>
   </PropertyGroup>
 
   <ItemGroup>

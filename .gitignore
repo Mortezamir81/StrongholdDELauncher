@@ -1,0 +1,25 @@
+# Build outputs
+**/bin/
+**/obj/
+**/publish/
+dist/
+
+# Visual Studio / IDE
+.vs/
+*.user
+*.suo
+*.sln.docstates
+*.DotSettings.user
+
+# Local release config & secrets (NEVER commit private keys!)
+release.config.json
+*.private.key
+*.key
+*.pfx
+*.snk
+
+# Temp / OS files
+*.log
+*.tmp
+Thumbs.db
+.DS_Store

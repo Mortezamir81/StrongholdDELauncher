@@ -1,0 +1,8 @@
+{
+  "gameSourceDir": "C:\\Path\\To\\GameRelease",
+  "apiRootDir": "C:\\Path\\To\\AppUpdaterApi",
+  "gameRepoSubPath": "GameRepo\\strongholdlegends",
+  "privateKeyPath": "C:\\Path\\To\\Keys\\release.private.key",
+  "cacheBuilderPath": "C:\\Path\\To\\cache_builder.exe",
+  "serverDisplayUrl": "https://your-updater-server.example.com"
+}
