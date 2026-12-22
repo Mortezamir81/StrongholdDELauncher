@@ -65,23 +65,18 @@ public sealed class ApiClient : IDisposable
         return $"{BaseUrl}/{(rawUrl.TrimStart('/'))}";
     }
 
+    public const string EmbeddedManifestPublicKey = "7puNcV0hVMi/LRbr5+J1QBT6IQsRJyOmrjJ6q3hGFgk=";
+
     public async Task<(GameManifest Manifest, bool SignatureValid)> GetSignedManifestAsync(string gameId, CancellationToken ct = default)
     {
         var env = await Http.GetFromJsonAsync<SignedManifestEnvelope>(
             $"{BaseUrl}/api/game/{Uri.EscapeDataString(gameId)}/manifest", ct).ConfigureAwait(false)
             ?? throw new InvalidDataException("مانیفست بازی خالی است.");
 
-        bool sigValid = false;
-        if (!string.IsNullOrWhiteSpace(_settings.ManifestPublicKeyBase64))
-        {
-            sigValid = ManifestSigner.VerifyUtf8(env.ManifestJson, env.SignatureBase64, _settings.ManifestPublicKeyBase64);
-            if (_settings.RequireManifestSignature && !sigValid)
-                throw new InvalidDataException("امضای دیجیتال مانیفست نامعتبر است! عملیات برای امنیت متوقف شد.");
-        }
-        else if (_settings.RequireManifestSignature)
-        {
-            throw new InvalidDataException("کلید عمومی امضای مانیفست در تنظیمات لانچر وارد نشده است.");
-        }
+        // Always verify manifest authenticity with the embedded Ed25519 release public key
+        var sigValid = ManifestSigner.VerifyUtf8(env.ManifestJson, env.SignatureBase64, EmbeddedManifestPublicKey);
+        if (!sigValid)
+            throw new InvalidDataException("امضای دیجیتال مانیفست نامعتبر است! عملیات برای امنیت متوقف شد.");
 
         var manifest = JsonSerializer.Deserialize<GameManifest>(env.ManifestJson)
             ?? throw new InvalidDataException("ساختار مانیفست قابل خواندن نیست.");

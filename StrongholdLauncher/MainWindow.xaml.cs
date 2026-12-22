@@ -170,6 +170,11 @@ public partial class MainWindow : Window
         await Snap("settings.png");
 
         _vm.SelectedTabIndex = 0;
+        _vm.IsGameSettingsModalOpen = true;
+        await Snap("game_settings_modal.png");
+        _vm.IsGameSettingsModalOpen = false;
+
+        _vm.SelectedTabIndex = 0;
         _vm.IsRegisterMode = false;
         _vm.IsAuthOverlayOpen = true;
         await Snap("auth_login.png");
@@ -245,7 +250,8 @@ public partial class MainWindow : Window
     {
         if (e.Key == Key.Escape)
         {
-            if (_vm.IsReleaseNotesModalOpen) { _vm.IsReleaseNotesModalOpen = false; e.Handled = true; }
+            if (_vm.IsGameSettingsModalOpen) { _vm.IsGameSettingsModalOpen = false; e.Handled = true; }
+            else if (_vm.IsReleaseNotesModalOpen) { _vm.IsReleaseNotesModalOpen = false; e.Handled = true; }
             else if (_vm.IsLightboxOpen) { OnLightboxResetClick(sender, e); _vm.IsLightboxOpen = false; e.Handled = true; }
             else if (_vm.IsCompareFullscreen) { _vm.IsCompareFullscreen = false; e.Handled = true; }
         }

@@ -183,7 +183,9 @@ public sealed class MainViewModel : ObservableObject
     public string PrimaryGpuName { get; }
     public string PrimaryGpuVram { get; }
     public string CpuDisplay { get; }
-    public string CpuTierBadge { get; }
+    private string _cpuTierBadge = "SSE2";
+    public string CpuTierBadge { get => _cpuTierBadge; private set => SetProperty(ref _cpuTierBadge, value); }
+    public string DetectedCpuTierLabel { get; }
     public string PrereqBadgeText { get; }
     public string PrereqDetailText { get; }
     public bool PrereqsAllOk { get; }
@@ -233,6 +235,9 @@ public sealed class MainViewModel : ObservableObject
     // AV Alert Modal
     private bool _isAvAlertOpen;
     private string _avAlertDetails = "";
+
+    // Game Settings Modal (opened directly from Home action bar)
+    private bool _isGameSettingsModalOpen;
 
     // Content (About, Gallery, Compare, Changelog)
     private string _gameTitle = "Stronghold Legends: Definitive Remaster";
@@ -308,6 +313,9 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand ExitAppCommand { get; }
     public RelayCommand DismissAvAlertCommand { get; }
     public AsyncRelayCommand RefreshCommand { get; }
+    public RelayCommand OpenGameSettingsModalCommand { get; }
+    public RelayCommand CloseGameSettingsModalCommand { get; }
+    public RelayCommand SaveGameSettingsModalCommand { get; }
     public RelayCommand BrowseInstallDirCommand { get; }
     public RelayCommand SaveSettingsCommand { get; }
     public RelayCommand ToggleAuthModeCommand { get; }
@@ -356,8 +364,14 @@ public sealed class MainViewModel : ObservableObject
         PrimaryGpuName = primaryGpu?.Name ?? "نامشخص";
         PrimaryGpuVram = primaryGpu != null ? $"{primaryGpu.VramDisplay} VRAM" : "نامشخص";
         CpuDisplay = Hardware.CpuName;
+        DetectedCpuTierLabel = Hardware.DetectedBestCpuTier switch
+        {
+            CpuTier.Avx512 => "AVX-512",
+            CpuTier.Avx2 => "AVX2",
+            _ => "SSE2"
+        };
         var effTier = _hwService.ResolveEffectiveTier(Settings.SelectedCpuTier, Hardware);
-        CpuTierBadge = effTier switch
+        _cpuTierBadge = effTier switch
         {
             CpuTier.Avx512 => "AVX-512",
             CpuTier.Avx2 => "AVX2",
@@ -412,6 +426,9 @@ public sealed class MainViewModel : ObservableObject
         ExitAppCommand = new RelayCommand(() => Application.Current.Shutdown());
         DismissAvAlertCommand = new RelayCommand(() => IsAvAlertOpen = false);
         RefreshCommand = new AsyncRelayCommand(InitializeOnlineAsync);
+        OpenGameSettingsModalCommand = new RelayCommand(OpenGameSettingsModal);
+        CloseGameSettingsModalCommand = new RelayCommand(() => IsGameSettingsModalOpen = false);
+        SaveGameSettingsModalCommand = new RelayCommand(SaveGameSettingsModal);
         BrowseInstallDirCommand = new RelayCommand(BrowseInstallDir);
         SaveSettingsCommand = new RelayCommand(SaveSettings);
         ToggleAuthModeCommand = new RelayCommand(() => { IsRegisterMode = !IsRegisterMode; AuthError = ""; });
@@ -802,6 +819,8 @@ public sealed class MainViewModel : ObservableObject
 
     public bool IsAvAlertOpen { get => _isAvAlertOpen; set => SetProperty(ref _isAvAlertOpen, value); }
     public string AvAlertDetails { get => _avAlertDetails; set => SetProperty(ref _avAlertDetails, value); }
+    public bool IsGameInstalled => _isGameInstalled;
+    public bool IsGameSettingsModalOpen { get => _isGameSettingsModalOpen; set => SetProperty(ref _isGameSettingsModalOpen, value); }
     public string GameTitle { get => _gameTitle; set => SetProperty(ref _gameTitle, value); }
     public string GameSubtitle { get => _gameSubtitle; set => SetProperty(ref _gameSubtitle, value); }
     public string GameDescription { get => _gameDescription; set => SetProperty(ref _gameDescription, value); }
@@ -958,7 +977,29 @@ public sealed class MainViewModel : ObservableObject
     public bool SettingAutoCache { get => _settingAutoCache; set => SetProperty(ref _settingAutoCache, value); }
     public bool SettingRequireSig { get => _settingRequireSig; set => SetProperty(ref _settingRequireSig, value); }
     public string SettingPublicKey { get => _settingPublicKey; set => SetProperty(ref _settingPublicKey, value); }
-    public bool SettingPersianLang { get => _settingPersianLang; set => SetProperty(ref _settingPersianLang, value); }
+    public bool SettingPersianLang
+    {
+        get => _settingPersianLang;
+        set
+        {
+            if (SetProperty(ref _settingPersianLang, value))
+                OnPropertyChanged(nameof(SettingLanguageIndex));
+        }
+    }
+    public int SettingLanguageIndex
+    {
+        get => _settingPersianLang ? 0 : 1;
+        set
+        {
+            var isFa = value == 0;
+            if (_settingPersianLang != isFa)
+            {
+                _settingPersianLang = isFa;
+                OnPropertyChanged(nameof(SettingPersianLang));
+                OnPropertyChanged();
+            }
+        }
+    }
     public bool SettingDxvkHud { get => _settingDxvkHud; set => SetProperty(ref _settingDxvkHud, value); }
     public string SettingDifficulty { get => _settingDifficulty; set => SetProperty(ref _settingDifficulty, value); }
     public string SettingMpMode { get => _settingMpMode; set => SetProperty(ref _settingMpMode, value); }
@@ -1115,6 +1156,7 @@ public sealed class MainViewModel : ObservableObject
         _settingPeerIp = cfg.PeerIp;
         _settingPort = cfg.Port;
         OnPropertyChanged(nameof(SettingPersianLang));
+        OnPropertyChanged(nameof(SettingLanguageIndex));
         OnPropertyChanged(nameof(SettingDxvkHud));
         OnPropertyChanged(nameof(SettingDifficulty));
         OnPropertyChanged(nameof(SettingMpMode));
@@ -1134,6 +1176,7 @@ public sealed class MainViewModel : ObservableObject
     {
         var exePath = Path.Combine(Settings.GameInstallDir, "StrongholdLegends.exe");
         _isGameInstalled = File.Exists(exePath);
+        OnPropertyChanged(nameof(IsGameInstalled));
         var resumeState = DownloadEngine.LoadResumeState(Settings.GameInstallDir);
         _hasResumableDownload = resumeState != null;
         if (resumeState != null && !_isBusy && !_isBuildingCaches)
@@ -1782,28 +1825,26 @@ public sealed class MainViewModel : ObservableObject
             SettingInstallDir = dlg.FolderName;
     }
 
-    private void SaveSettings()
+    private void OpenGameSettingsModal()
     {
-        var oldEffectiveUrl = _api.BaseUrl;
-        Settings.ServerBaseUrl = SettingServerUrl.Trim().TrimEnd('/');
-#if DEBUG
-        Settings.UseLocalServerInDebug = SettingUseLocalServer;
-        Settings.LocalServerBaseUrl = string.IsNullOrWhiteSpace(SettingLocalServerUrl)
-            ? "http://localhost:10507"
-            : SettingLocalServerUrl.Trim().TrimEnd('/');
-#endif
-        Settings.GameInstallDir = SettingInstallDir.Trim();
-        Settings.MaxConcurrentDownloads = Math.Clamp(SettingConcurrency, 1, 16);
-        Settings.BandwidthLimitBytesPerSec = Math.Max(0, SettingBandwidthMbps) * 1024L * 1024L;
+        LoadGameConfigIntoUi();
+        SettingCpuTierIndex = (int)Settings.SelectedCpuTier;
+        IsGameSettingsModalOpen = true;
+    }
+
+    private void SaveGameSettingsModal()
+    {
         Settings.SelectedCpuTier = (CpuTier)Math.Clamp(SettingCpuTierIndex, 0, 3);
-        Settings.AutoBuildCachesAfterUpdate = true;
-        Settings.RequireManifestSignature = SettingRequireSig;
-        Settings.ManifestPublicKeyBase64 = SettingPublicKey.Trim();
         _settingsStore.Save(Settings);
-        _api.UpdateConfig(Settings, _session?.Token);
-        OnPropertyChanged(nameof(ServerStatusLabel));
 
         var effTier = _hwService.ResolveEffectiveTier(Settings.SelectedCpuTier, Hardware);
+        CpuTierBadge = effTier switch
+        {
+            CpuTier.Avx512 => "AVX-512",
+            CpuTier.Avx2 => "AVX2",
+            _ => "SSE2"
+        };
+
         if (!string.IsNullOrWhiteSpace(Settings.GameInstallDir) && Directory.Exists(Settings.GameInstallDir))
         {
             _gameCfgService.Write(Settings.GameInstallDir, new GameConfigValues
@@ -1818,11 +1859,35 @@ public sealed class MainViewModel : ObservableObject
             }, effTier);
         }
 
+        IsGameSettingsModalOpen = false;
+        StatusMessage = "تنظیمات بازی با موفقیت ذخیره و اعمال شد.";
+    }
+
+    private void SaveSettings()
+    {
+        var oldEffectiveUrl = _api.BaseUrl;
+        Settings.ServerBaseUrl = SettingServerUrl.Trim().TrimEnd('/');
+#if DEBUG
+        Settings.UseLocalServerInDebug = SettingUseLocalServer;
+        Settings.LocalServerBaseUrl = string.IsNullOrWhiteSpace(SettingLocalServerUrl)
+            ? "http://localhost:10507"
+            : SettingLocalServerUrl.Trim().TrimEnd('/');
+#endif
+        Settings.GameInstallDir = SettingInstallDir.Trim();
+        Settings.MaxConcurrentDownloads = Math.Clamp(SettingConcurrency, 1, 16);
+        Settings.BandwidthLimitBytesPerSec = Math.Max(0, SettingBandwidthMbps) * 1024L * 1024L;
+        Settings.AutoBuildCachesAfterUpdate = true;
+        Settings.RequireManifestSignature = true;
+        Settings.ManifestPublicKeyBase64 = ApiClient.EmbeddedManifestPublicKey;
+        _settingsStore.Save(Settings);
+        _api.UpdateConfig(Settings, _session?.Token);
+        OnPropertyChanged(nameof(ServerStatusLabel));
+
         RefreshLocalGameState();
         var serverChanged = !string.Equals(oldEffectiveUrl, _api.BaseUrl, StringComparison.OrdinalIgnoreCase);
         SettingsSavedToast = serverChanged
             ? $"تنظیمات ذخیره شد — در حال اتصال به {_api.BaseUrl}..."
-            : "تنظیمات با موفقیت ذخیره شد.";
+            : "تنظیمات لانچر با موفقیت ذخیره شد.";
         if (serverChanged)
             _ = InitializeOnlineAsync();
     }

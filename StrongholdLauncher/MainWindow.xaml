@@ -367,6 +367,7 @@
                                                     <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="10" />
                                                     <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="22" />
                                                     <ColumnDefinition Width="*" />
                                                 </Grid.ColumnDefinitions>
@@ -376,9 +377,26 @@
                                                         Visibility="{Binding HasOptionalGameUpdate, Converter={StaticResource BoolToVis}}"
                                                         Command="{Binding PlayWithoutUpdateCommand}" />
                                                 <Button Grid.Column="3" Style="{StaticResource SecondaryButton}" Height="44" Padding="18,0" Content="بررسی و تعمیر" Command="{Binding VerifyRepairCommand}" />
-                                                <Button Grid.Column="5" Style="{StaticResource SecondaryButton}" Height="44" Width="44" Padding="0" FontSize="16" Content="↻" ToolTip="بروزرسانی وضعیت از سرور" Command="{Binding RefreshCommand}" />
+                                                <Button Grid.Column="5" Style="{StaticResource SecondaryButton}" Height="44" Width="44" Padding="0"
+                                                        Margin="0,0,10,0"
+                                                        ToolTip="تنظیمات بازی (زبان، FPS، CPU و مالتی‌پلیر)"
+                                                        Visibility="{Binding IsGameInstalled, Converter={StaticResource BoolToVis}}"
+                                                        Command="{Binding OpenGameSettingsModalCommand}">
+                                                    <Viewbox Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                        <Grid Width="24" Height="24">
+                                                            <Path Data="M12,15 A3,3 0 1 0 12,9 A3,3 0 1 0 12,15 Z"
+                                                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                                  StrokeThickness="1.9" />
+                                                            <Path Data="M19.4,15 A1.65,1.65 0 0 0 19.73,16.82 L19.79,16.88 A2,2 0 1 1 16.96,19.71 L16.9,19.65 A1.65,1.65 0 0 0 15.08,19.32 A1.65,1.65 0 0 0 14,20.83 L14,21 A2,2 0 1 1 10,21 L10,20.91 A1.65,1.65 0 0 0 8.92,19.4 A1.65,1.65 0 0 0 7.1,19.73 L7.04,19.79 A2,2 0 1 1 4.21,16.96 L4.27,16.9 A1.65,1.65 0 0 0 4.6,15.08 A1.65,1.65 0 0 0 3.09,14 L3,14 A2,2 0 1 1 3,10 L3.09,10 A1.65,1.65 0 0 0 4.6,8.92 A1.65,1.65 0 0 0 4.27,7.1 L4.21,7.04 A2,2 0 1 1 7.04,4.21 L7.1,4.27 A1.65,1.65 0 0 0 8.92,4.6 A1.65,1.65 0 0 0 10,3.09 L10,3 A2,2 0 1 1 14,3 L14,3.09 A1.65,1.65 0 0 0 15.08,4.6 A1.65,1.65 0 0 0 16.9,4.27 L16.96,4.21 A2,2 0 1 1 19.79,7.04 L19.73,7.1 A1.65,1.65 0 0 0 19.4,8.92 A1.65,1.65 0 0 0 20.91,10 L21,10 A2,2 0 1 1 21,14 L20.91,14 A1.65,1.65 0 0 0 19.4,15 Z"
+                                                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                                  StrokeThickness="1.9"
+                                                                  StrokeLineJoin="Round" />
+                                                        </Grid>
+                                                    </Viewbox>
+                                                </Button>
+                                                <Button Grid.Column="6" Style="{StaticResource SecondaryButton}" Height="44" Width="44" Padding="0" FontSize="16" Content="↻" ToolTip="بروزرسانی وضعیت از سرور" Command="{Binding RefreshCommand}" />
 
-                                                <StackPanel Grid.Column="7" VerticalAlignment="Center">
+                                                <StackPanel Grid.Column="8" VerticalAlignment="Center">
                                                     <TextBlock Text="{Binding StatusMessage}" FontSize="13.5" FontWeight="SemiBold" Foreground="#E2E8F0" TextTrimming="CharacterEllipsis" />
                                                     <TextBlock Text="{Binding ProgressDetailText}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" />
                                                 </StackPanel>
@@ -1223,11 +1241,23 @@
                             </Grid>
                         </TabItem>
 
-                        <!-- TAB 5: SETTINGS & HARDWARE -->
+                        <!-- TAB 5: SETTINGS & HARDWARE (Sticky header + pinned bottom save bar) -->
                         <TabItem>
-                            <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="26,22">
-                                <StackPanel>
-                                    <TextBlock Text="تنظیمات لانچر، بازی و سخت‌افزار" FontSize="22" FontWeight="Bold" Margin="0,0,0,18" />
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <!-- Sticky Header -->
+                                <Border Grid.Row="0" BorderBrush="#1E283A" BorderThickness="0,0,0,1" Padding="26,18,26,14">
+                                    <TextBlock Text="تنظیمات لانچر، بازی و سخت‌افزار" FontSize="21" FontWeight="Bold" />
+                                </Border>
+
+                                <!-- Scrollable Settings Cards -->
+                                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="26,18,26,18">
+                                    <StackPanel>
 
                                     <Border Style="{StaticResource SlateCard}" Margin="0,0,0,16">
                                         <StackPanel>
@@ -1269,71 +1299,53 @@
                                                     <TextBox Style="{StaticResource DarkTextBox}" FlowDirection="LeftToRight" Text="{Binding SettingBandwidthMbps}" Margin="0,6,0,0" />
                                                 </StackPanel>
                                             </Grid>
-                                            <Border Background="#111C2E" BorderBrush="#26406E" BorderThickness="1" CornerRadius="9" Padding="12,9" Margin="0,0,0,10">
+                                            <Border Background="#111C2E" BorderBrush="#26406E" BorderThickness="1" CornerRadius="9" Padding="12,9">
                                                 <TextBlock Text="نکته: ساخت کش‌های UI و شیدر (~۶.۴ GB) پس از دانلود/آپدیت به‌صورت خودکار و الزامی انجام می‌شود." FontSize="11.5" Foreground="#BAE6FD" TextWrapping="Wrap" />
                                             </Border>
-                                            <CheckBox Content="الزام امضای دیجیتال Ed25519 روی مانیفست بازی (توصیه امنیتی)" IsChecked="{Binding SettingRequireSig}" Margin="0,0,0,12" />
-                                            <TextBlock Text="کلید عمومی Ed25519 (Base64):" FontSize="12" Foreground="{StaticResource TextMutedBrush}" />
-                                            <TextBox Style="{StaticResource DarkTextBox}" FlowDirection="LeftToRight" Text="{Binding SettingPublicKey}" Margin="0,6,0,0" />
                                         </StackPanel>
                                     </Border>
 
-                                    <Border Style="{StaticResource SlateCard}" Margin="0,0,0,18">
+                                    <Border Style="{StaticResource SlateCard}" Margin="0,0,0,4">
                                         <StackPanel>
-                                            <TextBlock Text="تنظیمات بازی، CPU و GPU" FontSize="15.5" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,12" />
-                                            <Grid Margin="0,0,0,14">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="16" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <StackPanel Grid.Column="0">
-                                                    <TextBlock Text="انتخاب دستورالعمل CPU:" FontSize="12" Foreground="{StaticResource TextMutedBrush}" />
-                                                    <ComboBox SelectedIndex="{Binding SettingCpuTierIndex}" Margin="0,6,0,0">
-                                                        <ComboBoxItem Content="تشخیص خودکار (پیشنهادی)" />
-                                                        <ComboBoxItem Content="SSE2 (سازگار با همه CPUها)" />
-                                                        <ComboBoxItem Content="AVX2 (CPUهای جدیدتر)" />
-                                                        <ComboBoxItem Content="AVX-512 (حداکثر سرعت)" />
-                                                    </ComboBox>
-                                                </StackPanel>
-                                                <StackPanel Grid.Column="2">
-                                                    <TextBlock Text="سختی پیش‌فرض هوش مصنوعی:" FontSize="12" Foreground="{StaticResource TextMutedBrush}" />
-                                                    <ComboBox ItemsSource="{Binding Difficulties}" SelectedItem="{Binding SettingDifficulty}" Margin="0,6,0,0" />
-                                                </StackPanel>
+                                            <Grid Margin="0,0,0,12">
+                                                <TextBlock Text="اطلاعات سخت‌افزار و پیش‌نیازها" FontSize="15.5" FontWeight="Bold" Foreground="#93C5FD" VerticalAlignment="Center" />
+                                                <Button Style="{StaticResource SecondaryButton}" Height="34" Padding="14,0" FontSize="12" HorizontalAlignment="Right"
+                                                        Visibility="{Binding IsGameInstalled, Converter={StaticResource BoolToVis}}"
+                                                        Command="{Binding OpenGameSettingsModalCommand}">
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Viewbox Width="14" Height="14" Margin="0,0,7,0" VerticalAlignment="Center">
+                                                            <Grid Width="24" Height="24">
+                                                                <Path Data="M12,15 A3,3 0 1 0 12,9 A3,3 0 1 0 12,15 Z"
+                                                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                                      StrokeThickness="2" />
+                                                                <Path Data="M19.4,15 A1.65,1.65 0 0 0 19.73,16.82 L19.79,16.88 A2,2 0 1 1 16.96,19.71 L16.9,19.65 A1.65,1.65 0 0 0 15.08,19.32 A1.65,1.65 0 0 0 14,20.83 L14,21 A2,2 0 1 1 10,21 L10,20.91 A1.65,1.65 0 0 0 8.92,19.4 A1.65,1.65 0 0 0 7.1,19.73 L7.04,19.79 A2,2 0 1 1 4.21,16.96 L4.27,16.9 A1.65,1.65 0 0 0 4.6,15.08 A1.65,1.65 0 0 0 3.09,14 L3,14 A2,2 0 1 1 3,10 L3.09,10 A1.65,1.65 0 0 0 4.6,8.92 A1.65,1.65 0 0 0 4.27,7.1 L4.21,7.04 A2,2 0 1 1 7.04,4.21 L7.1,4.27 A1.65,1.65 0 0 0 8.92,4.6 A1.65,1.65 0 0 0 10,3.09 L10,3 A2,2 0 1 1 14,3 L14,3.09 A1.65,1.65 0 0 0 15.08,4.6 A1.65,1.65 0 0 0 16.9,4.27 L16.96,4.21 A2,2 0 1 1 19.79,7.04 L19.73,7.1 A1.65,1.65 0 0 0 19.4,8.92 A1.65,1.65 0 0 0 20.91,10 L21,10 A2,2 0 1 1 21,14 L20.91,14 A1.65,1.65 0 0 0 19.4,15 Z"
+                                                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                                      StrokeThickness="2"
+                                                                      StrokeLineJoin="Round" />
+                                                            </Grid>
+                                                        </Viewbox>
+                                                        <TextBlock Text="تنظیمات بازی" VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Button>
                                             </Grid>
-                                            <Grid Margin="0,0,0,14">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="14" />
-                                                    <ColumnDefinition Width="140" />
-                                                    <ColumnDefinition Width="14" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <StackPanel Grid.Column="0">
-                                                    <TextBlock Text="حالت مالتی‌پلیر:" FontSize="12" Foreground="{StaticResource TextMutedBrush}" />
-                                                    <ComboBox ItemsSource="{Binding MpModes}" SelectedItem="{Binding SettingMpMode}" Margin="0,6,0,0" />
-                                                </StackPanel>
-                                                <StackPanel Grid.Column="2">
-                                                    <TextBlock Text="پورت UDP:" FontSize="12" Foreground="{StaticResource TextMutedBrush}" />
-                                                    <TextBox Style="{StaticResource DarkTextBox}" FlowDirection="LeftToRight" Text="{Binding SettingPort}" Margin="0,6,0,0" />
-                                                </StackPanel>
-                                                <StackPanel Grid.Column="4">
-                                                    <TextBlock Text="IP دوست (peer_ip):" FontSize="12" Foreground="{StaticResource TextMutedBrush}" />
-                                                    <TextBox Style="{StaticResource DarkTextBox}" FlowDirection="LeftToRight" Text="{Binding SettingPeerIp}" Margin="0,6,0,0" />
-                                                </StackPanel>
-                                            </Grid>
-                                            <CheckBox Content="زبان فارسی بازی (خاموش = انگلیسی)" IsChecked="{Binding SettingPersianLang}" Margin="0,0,0,10" />
-                                            <CheckBox Content="نمایش آمار FPS و فریم‌تایم DXVK روی صفحه (dxvk.hud)" IsChecked="{Binding SettingDxvkHud}" />
-                                            <Border Background="#0D121B" BorderBrush="#212C40" BorderThickness="1" CornerRadius="9" Padding="14" Margin="0,14,0,0">
+                                            <Border Background="#0D121B" BorderBrush="#212C40" BorderThickness="1" CornerRadius="9" Padding="14">
                                                 <StackPanel>
-                                                    <TextBlock Text="{Binding PrimaryGpuName}" FontSize="12.5" FontWeight="SemiBold" FlowDirection="LeftToRight" HorizontalAlignment="Left" />
-                                                    <TextBlock Text="{Binding PrimaryGpuVram}" FontSize="11.5" Foreground="#93C5FD" FlowDirection="LeftToRight" HorizontalAlignment="Left" Margin="0,2,0,6" />
-                                                    <TextBlock Text="{Binding PrereqDetailText}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" FlowDirection="LeftToRight" HorizontalAlignment="Left" />
+                                                    <Grid>
+                                                        <TextBlock Text="{Binding PrimaryGpuName}" FontSize="13" FontWeight="SemiBold" FlowDirection="LeftToRight" HorizontalAlignment="Left" />
+                                                        <TextBlock Text="{Binding PrimaryGpuVram}" FontSize="12" Foreground="#93C5FD" FlowDirection="LeftToRight" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                                    </Grid>
+                                                    <TextBlock Text="{Binding CpuDisplay}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" FlowDirection="LeftToRight" HorizontalAlignment="Left" Margin="0,6,0,6" />
+                                                    <TextBlock Text="{Binding PrereqDetailText}" FontSize="11.5" Foreground="{StaticResource TextDimBrush}" FlowDirection="LeftToRight" HorizontalAlignment="Left" />
                                                 </StackPanel>
                                             </Border>
                                         </StackPanel>
                                     </Border>
 
+                                    </StackPanel>
+                                </ScrollViewer>
+
+                                <!-- Sticky Pinned Action Bar (Save always visible without scrolling!) -->
+                                <Border Grid.Row="2" Background="#0D121B" BorderBrush="#1F2C42" BorderThickness="0,1,0,0" Padding="26,13">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -1341,12 +1353,12 @@
                                             <ColumnDefinition Width="12" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0" Text="{Binding SettingsSavedToast}" VerticalAlignment="Center" Foreground="{StaticResource EmeraldBrush}" FontSize="13" />
-                                        <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Height="44" Content="بازسازی کش‌ها" Command="{Binding RebuildCachesCommand}" />
-                                        <Button Grid.Column="3" Style="{StaticResource PrimaryButton}" Content="ذخیره تنظیمات" Command="{Binding SaveSettingsCommand}" />
+                                        <TextBlock Grid.Column="0" Text="{Binding SettingsSavedToast}" VerticalAlignment="Center" Foreground="{StaticResource EmeraldBrush}" FontSize="13" TextTrimming="CharacterEllipsis" Margin="0,0,14,0" />
+                                        <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Height="42" Padding="18,0" Content="بازسازی کش‌ها" Command="{Binding RebuildCachesCommand}" />
+                                        <Button Grid.Column="3" Style="{StaticResource PrimaryButton}" Height="42" MinWidth="156" Content="ذخیره تنظیمات" Command="{Binding SaveSettingsCommand}" />
                                     </Grid>
-                                </StackPanel>
-                            </ScrollViewer>
+                                </Border>
+                            </Grid>
                         </TabItem>
                     </TabControl>
                 </Grid>
@@ -1987,6 +1999,108 @@
                             </Grid.ColumnDefinitions>
                             <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Height="40" Padding="18,0" Content="بستن" Command="{Binding CloseReleaseNotesModalCommand}" />
                             <Button Grid.Column="3" Style="{StaticResource PrimaryButton}" Height="40" MinWidth="188" Content="{Binding ReleaseNotesInstallButtonLabel}" Command="{Binding InstallFromReleaseNotesCommand}" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- GAME SETTINGS MODAL (Opened from ⚙ button on Home Action Bar) -->
+            <Grid Grid.Row="1" Background="#D906090F" Visibility="{Binding IsGameSettingsModalOpen, Converter={StaticResource BoolToVis}}">
+                <Border Width="620" VerticalAlignment="Center" HorizontalAlignment="Center"
+                        Background="#111722" BorderBrush="#2D4B7A" BorderThickness="1.2" CornerRadius="16" Padding="28,24">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,18">
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="تنظیمات بازی" FontSize="19" FontWeight="Bold" Foreground="#F8FAFC" />
+                                <TextBlock Text="تنظیمات مستقیم روی sh2perf.ini و dxvk.conf ذخیره و اعمال می‌شوند." FontSize="12" Foreground="{StaticResource TextMutedBrush}" Margin="0,4,0,0" />
+                            </StackPanel>
+                            <Button Style="{StaticResource ChromeBtn}" Width="34" Height="34" Content="✕" HorizontalAlignment="Right" VerticalAlignment="Top" Command="{Binding CloseGameSettingsModalCommand}" />
+                        </Grid>
+
+                        <!-- Language & HUD -->
+                        <Border Background="#0B1018" BorderBrush="#233046" BorderThickness="1" CornerRadius="11" Padding="16,14" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="زبان و نمایش" FontSize="13.5" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,12" />
+                                <TextBlock Text="زبان بازی:" FontSize="12" Foreground="{StaticResource TextMutedBrush}" />
+                                <ComboBox Height="42" SelectedIndex="{Binding SettingLanguageIndex}" Margin="0,6,0,14">
+                                    <ComboBoxItem Content="فارسی (RTL با فونت Vazirmatn)" />
+                                    <ComboBoxItem Content="English (انگلیسی)" />
+                                </ComboBox>
+                                <CheckBox Content="نمایش آمار FPS و فریم‌تایم DXVK روی صفحه (dxvk.hud)" IsChecked="{Binding SettingDxvkHud}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- CPU & AI -->
+                        <Border Background="#0B1018" BorderBrush="#233046" BorderThickness="1" CornerRadius="11" Padding="16,14" Margin="0,0,0,14">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,12">
+                                    <TextBlock Text="پردازنده و هوش مصنوعی" FontSize="13.5" FontWeight="Bold" Foreground="#93C5FD" VerticalAlignment="Center" />
+                                    <Border Background="#12233E" BorderBrush="#2B5EA8" BorderThickness="1" CornerRadius="6" Padding="8,2" HorizontalAlignment="Right">
+                                        <TextBlock FontSize="10.5" Foreground="#BAE6FD">
+                                            <Run Text="پیشنهاد سیستم شما: " /><Run Text="{Binding DetectedCpuTierLabel, Mode=OneWay}" FlowDirection="LeftToRight" FontWeight="Bold" />
+                                        </TextBlock>
+                                    </Border>
+                                </Grid>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="16" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="دستورالعمل CPU:" FontSize="12" Foreground="{StaticResource TextMutedBrush}" />
+                                        <ComboBox SelectedIndex="{Binding SettingCpuTierIndex}" Margin="0,6,0,0">
+                                            <ComboBoxItem Content="تشخیص خودکار (پیشنهادی)" />
+                                            <ComboBoxItem Content="SSE2 (سازگار با همه CPUها)" />
+                                            <ComboBoxItem Content="AVX2 (CPUهای جدیدتر)" />
+                                            <ComboBoxItem Content="AVX-512 (حداکثر سرعت)" />
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="سختی پیش‌فرض هوش مصنوعی:" FontSize="12" Foreground="{StaticResource TextMutedBrush}" />
+                                        <ComboBox ItemsSource="{Binding Difficulties}" SelectedItem="{Binding SettingDifficulty}" Margin="0,6,0,0" />
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Multiplayer -->
+                        <Border Background="#0B1018" BorderBrush="#233046" BorderThickness="1" CornerRadius="11" Padding="16,14" Margin="0,0,0,20">
+                            <StackPanel>
+                                <TextBlock Text="تنظیمات مالتی‌پلیر (Direct-UDP / LAN)" FontSize="13.5" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,12" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="14" />
+                                        <ColumnDefinition Width="125" />
+                                        <ColumnDefinition Width="14" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="حالت مالتی‌پلیر:" FontSize="12" Foreground="{StaticResource TextMutedBrush}" />
+                                        <ComboBox Height="42" ItemsSource="{Binding MpModes}" SelectedItem="{Binding SettingMpMode}" Margin="0,6,0,0" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="پورت UDP:" FontSize="12" Foreground="{StaticResource TextMutedBrush}" />
+                                        <TextBox Style="{StaticResource DarkTextBox}" Height="42" FlowDirection="LeftToRight" Text="{Binding SettingPort}" Margin="0,6,0,0" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="4">
+                                        <TextBlock Text="IP دوست (peer_ip):" FontSize="12" Foreground="{StaticResource TextMutedBrush}" />
+                                        <TextBox Style="{StaticResource DarkTextBox}" Height="42" FlowDirection="LeftToRight" Text="{Binding SettingPeerIp}" Margin="0,6,0,0" />
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Height="42" Padding="20,0" Content="انصراف" Command="{Binding CloseGameSettingsModalCommand}" />
+                            <Button Grid.Column="3" Style="{StaticResource PrimaryButton}" Height="42" MinWidth="176" Content="ذخیره تنظیمات بازی" Command="{Binding SaveGameSettingsModalCommand}" />
                         </Grid>
                     </StackPanel>
                 </Border>
