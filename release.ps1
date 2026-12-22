@@ -1,0 +1,338 @@
+﻿param(
+    [ValidateSet("menu","build-launcher","update-launcher","update-game")]
+    [string]$Action = "menu",
+    [string]$Version = "",
+    [switch]$Mandatory,
+    [string]$MinVersion = "",
+    [string]$NotesFile = "",
+    [switch]$NoBump,
+    [switch]$NoPackZip,
+    [switch]$NoOpen
+)
+
+$ErrorActionPreference = "Stop"
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+
+# --- Central Paths (edit once if folders ever move) ---
+$LauncherRoot = $PSScriptRoot
+$WorkspaceRoot = Split-Path -Parent $LauncherRoot
+$LauncherCsproj = Join-Path $LauncherRoot "StrongholdLauncher\StrongholdLauncher.csproj"
+$PublisherCsproj = Join-Path $LauncherRoot "StrongholdLauncher.Publisher\StrongholdLauncher.Publisher.csproj"
+$PublisherExe = Join-Path $LauncherRoot "StrongholdLauncher.Publisher\bin\Release\net8.0\StrongholdLauncher.Publisher.exe"
+$DistDir = Join-Path $LauncherRoot "dist"
+$IssPath = Join-Path $LauncherRoot "installer.iss"
+$GameSourceDir = "G:\Stronghold Legends Defenetive Edition"
+$ApiRootDir = "H:\Projects\AppUpdaterApi\AppUpdaterApi"
+$GameRepoDir = Join-Path $ApiRootDir "GameRepo\strongholdlegends"
+$PrivateKeyPath = "H:\Keys\StrongholdLegends\release.private.key"
+$CacheBuilderPath = Join-Path $WorkspaceRoot "_remaster\tools\cache_builder.exe"
+
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+function Get-CurrentCsprojVersion {
+    $xml = [xml](Get-Content $LauncherCsproj -Raw -Encoding UTF8)
+    $v = $xml.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+    if (-not $v) { return "1.0.0" }
+    return $v.Trim()
+}
+
+function Set-CsprojVersion([string]$newVer) {
+    $content = Get-Content $LauncherCsproj -Raw -Encoding UTF8
+    $updated = [regex]::Replace($content, '<Version>[^<]+</Version>', "<Version>$newVer</Version>", 1)
+    [System.IO.File]::WriteAllText($LauncherCsproj, $updated, [System.Text.UTF8Encoding]::new($false))
+    Write-Host "[OK] Updated StrongholdLauncher.csproj <Version> -> $newVer" -ForegroundColor Green
+}
+
+function Ensure-PublisherBuilt {
+    if (-not (Test-Path $PublisherExe)) {
+        Write-Host "[..] Building StrongholdLauncher.Publisher (Release)..." -ForegroundColor Cyan
+        dotnet build $PublisherCsproj -c Release --nologo | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "Publisher build failed." }
+    }
+}
+
+function Find-InnoSetup {
+    $candidates = @(
+        (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
+        "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+        "C:\Program Files\Inno Setup 6\ISCC.exe"
+    )
+    $cmd = Get-Command iscc -ErrorAction SilentlyContinue
+    if ($cmd) { $candidates += $cmd.Source }
+    return ($candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1)
+}
+
+function Reveal-InExplorer([string]$path) {
+    if ($NoOpen -or [string]::IsNullOrWhiteSpace($path)) { return }
+    if (-not (Test-Path -LiteralPath $path)) { return }
+    $resolved = (Resolve-Path -LiteralPath $path).Path
+    $item = Get-Item -LiteralPath $resolved
+    if ($item.PSIsContainer) {
+        Start-Process -FilePath "explorer.exe" -ArgumentList "`"$resolved`"" | Out-Null
+    } else {
+        Start-Process -FilePath "explorer.exe" -ArgumentList "/select,`"$resolved`"" | Out-Null
+    }
+    Write-Host "[OK] Opened in Explorer: $resolved" -ForegroundColor DarkGray
+}
+
+function Read-ReleaseNotesInteractive([string]$defaultNote) {
+    Write-Host ""
+    Write-Host "Enter Release Notes (one line per bullet; press ENTER on an empty line to finish):" -ForegroundColor Yellow
+    $lines = @()
+    while ($true) {
+        $line = Read-Host "  -"
+        if ([string]::IsNullOrWhiteSpace($line)) { break }
+        $lines += $line.Trim()
+    }
+    if ($lines.Count -eq 0) { $lines = @($defaultNote) }
+    $tmp = Join-Path $DistDir "_notes_tmp.txt"
+    New-Item -ItemType Directory -Path $DistDir -Force | Out-Null
+    [System.IO.File]::WriteAllLines($tmp, $lines, [System.Text.UTF8Encoding]::new($false))
+    return $tmp
+}
+
+function Invoke-BuildSelfContainedLauncher([string]$ver, [string]$outFolder) {
+    if (Test-Path $outFolder) { Remove-Item $outFolder -Recurse -Force }
+    New-Item -ItemType Directory -Path $outFolder -Force | Out-Null
+    Write-Host "[..] Publishing self-contained win-x64 launcher v$ver (SatelliteResourceLanguages=en, no PDB)..." -ForegroundColor Cyan
+    dotnet publish $LauncherCsproj `
+        -c Release `
+        -r win-x64 `
+        --self-contained true `
+        -p:SatelliteResourceLanguages=en `
+        -p:DebugType=none `
+        -p:DebugSymbols=false `
+        -p:Version=$ver `
+        -p:AssemblyVersion="$ver.0" `
+        -p:FileVersion="$ver.0" `
+        -o $outFolder `
+        --nologo | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "Launcher publish failed." }
+
+    # Remove unused loose files? Keep everything needed for .NET 8 WPF self-contained execution.
+    $files = Get-ChildItem $outFolder -Recurse -File
+    $mb = [Math]::Round((($files | Measure-Object Length -Sum).Sum) / 1MB, 1)
+    Write-Host "[OK] Published $($files.Count) files ($mb MB raw) -> $outFolder" -ForegroundColor Green
+}
+
+function Build-LauncherPackage {
+    param([string]$ver, [bool]$interactive)
+    if ([string]::IsNullOrWhiteSpace($ver)) {
+        $cur = Get-CurrentCsprojVersion
+        if ($interactive) {
+            $inp = Read-Host "Launcher package version [$cur]"
+            $ver = if ([string]::IsNullOrWhiteSpace($inp)) { $cur } else { $inp.Trim() }
+        } else { $ver = $cur }
+    }
+    if ($ver -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid version '$ver' (expected X.Y.Z)." }
+
+    New-Item -ItemType Directory -Path $DistDir -Force | Out-Null
+    $pkgFolder = Join-Path $DistDir "StrongholdLegendsLauncher_v${ver}_win-x64"
+    Invoke-BuildSelfContainedLauncher $ver $pkgFolder
+
+    $zipPath = Join-Path $DistDir "StrongholdLegendsLauncher_v${ver}_win-x64.zip"
+    $revealPath = $pkgFolder
+    if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+    if (-not $NoPackZip) {
+        Write-Host "[..] Creating release ZIP..." -ForegroundColor Cyan
+        [System.IO.Compression.ZipFile]::CreateFromDirectory($pkgFolder, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+        $zipMb = [Math]::Round((Get-Item $zipPath).Length / 1MB, 1)
+        Write-Host "[OK] ZIP ready ($zipMb MB): $zipPath" -ForegroundColor Green
+        $revealPath = $zipPath
+    }
+
+    $iscc = Find-InnoSetup
+    if ($iscc -and (Test-Path $IssPath)) {
+        Write-Host "[..] Inno Setup detected — compiling Setup.exe..." -ForegroundColor Cyan
+        & $iscc "/DAppVersion=$ver" "/DSourceDir=$pkgFolder" "/DOutputDir=$DistDir" $IssPath | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed (exit code $LASTEXITCODE)." }
+        $setupExe = Join-Path $DistDir "StrongholdLegendsLauncher_Setup_v${ver}.exe"
+        if (-not (Test-Path $setupExe)) { throw "Expected installer EXE not found: $setupExe" }
+        $sm = [Math]::Round((Get-Item $setupExe).Length / 1MB, 1)
+        Write-Host "[OK] Installer EXE ready ($sm MB): $setupExe" -ForegroundColor Green
+        $revealPath = $setupExe
+    } else {
+        Write-Host "[INFO] Inno Setup 6 not installed — ZIP created. (Install Inno Setup 6 anytime to auto-build Setup.exe!)" -ForegroundColor DarkGray
+    }
+
+    Reveal-InExplorer $revealPath
+}
+
+function Publish-LauncherUpdate {
+    param([string]$ver, [bool]$isMand, [string]$minVer, [string]$notesPath, [bool]$interactive)
+    Ensure-PublisherBuilt
+    $cur = Get-CurrentCsprojVersion
+
+    if ($interactive) {
+        $inp = Read-Host "New Launcher version (current: $cur, e.g. 1.0.1)"
+        if ([string]::IsNullOrWhiteSpace($inp)) { throw "Version is required." }
+        $ver = $inp.Trim()
+        $mInp = Read-Host "Mandatory update? [y/N]"
+        $isMand = $mInp -match '^(y|yes)$'
+        $mvInp = Read-Host "Minimum supported version (optional, press ENTER to skip)"
+        $minVer = $mvInp.Trim()
+        $notesPath = Read-ReleaseNotesInteractive "به‌روزرسانی لانچر به نسخه $ver"
+        $bumpInp = Read-Host "Also update <Version> in StrongholdLauncher.csproj to $ver? [Y/n]"
+        $doBump = -not ($bumpInp -match '^(n|no)$')
+    } else {
+        $doBump = -not $NoBump
+    }
+    if ($ver -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid version '$ver' (expected X.Y.Z)." }
+    if ($doBump) { Set-CsprojVersion $ver }
+
+    $stageDir = Join-Path $DistDir "_launcher_upd_stage_v$ver"
+    Invoke-BuildSelfContainedLauncher $ver $stageDir
+
+    $cliArgs = @("pack-launcher", "--source", $stageDir, "--out", $ApiRootDir, "--version", $ver)
+    if ($notesPath -and (Test-Path $notesPath)) { $cliArgs += @("--notes", $notesPath) }
+    if ($isMand) { $cliArgs += "--mandatory" }
+    if (-not [string]::IsNullOrWhiteSpace($minVer)) { $cliArgs += @("--min-version", $minVer) }
+
+    Write-Host "[..] Packing launcher update into AppUpdaterApi..." -ForegroundColor Cyan
+    & $PublisherExe @cliArgs | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "pack-launcher failed." }
+
+    # Build a single drag-and-drop server upload ZIP containing HostedUpdates\strongholdlauncher + updates\strongholdlauncher
+    $uploadZip = Join-Path $DistDir "server_upload_launcher_v${ver}.zip"
+    if (Test-Path $uploadZip) { Remove-Item $uploadZip -Force }
+    if (-not $NoPackZip) {
+        Write-Host "[..] Creating 1-file server upload ZIP..." -ForegroundColor Cyan
+        $tmpPack = Join-Path $DistDir "_tmp_srv_launcher"
+        if (Test-Path $tmpPack) { Remove-Item $tmpPack -Recurse -Force }
+        New-Item -ItemType Directory -Path "$tmpPack\HostedUpdates\strongholdlauncher" -Force | Out-Null
+        New-Item -ItemType Directory -Path "$tmpPack\updates\strongholdlauncher" -Force | Out-Null
+        Copy-Item "$ApiRootDir\HostedUpdates\strongholdlauncher\*" "$tmpPack\HostedUpdates\strongholdlauncher" -Recurse -Force
+        Copy-Item "$ApiRootDir\updates\strongholdlauncher\*" "$tmpPack\updates\strongholdlauncher" -Recurse -Force
+        [System.IO.Compression.ZipFile]::CreateFromDirectory($tmpPack, $uploadZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+        Remove-Item $tmpPack -Recurse -Force
+        $umb = [Math]::Round((Get-Item $uploadZip).Length / 1MB, 1)
+        Write-Host "[OK] Server upload ZIP ready ($umb MB): $uploadZip" -ForegroundColor Green
+    }
+
+    Remove-Item $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+    if ($interactive -and $notesPath -and (Test-Path $notesPath)) { Remove-Item $notesPath -Force -ErrorAction SilentlyContinue }
+
+    Write-Host ""
+    Write-Host "=== NEXT STEP ===" -ForegroundColor Yellow
+    Write-Host "Extract $uploadZip into the AppUpdaterApi root folder on https://updater.alcatrack.ir !" -ForegroundColor White
+    Write-Host "Remember: end-users only download ~500 KB (changed DLLs only)!" -ForegroundColor DarkCyan
+    $revealPath = if (-not $NoPackZip -and (Test-Path $uploadZip)) { $uploadZip } else { Join-Path $ApiRootDir "HostedUpdates\strongholdlauncher" }
+    Reveal-InExplorer $revealPath
+}
+
+function Publish-GameUpdate {
+    param([string]$ver, [bool]$isMand, [string]$minVer, [string]$notesPath, [bool]$interactive)
+    Ensure-PublisherBuilt
+    if (-not (Test-Path $GameSourceDir)) { throw "Game source not found: $GameSourceDir" }
+    if (-not (Test-Path $PrivateKeyPath)) { throw "Private signing key not found: $PrivateKeyPath" }
+
+    $prevManifest = Join-Path $GameRepoDir "manifests\latest.json"
+    $prevVer = if (Test-Path $prevManifest) { ((Get-Content $prevManifest -Raw | ConvertFrom-Json).version) } else { "none" }
+    $prevSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    if (Test-Path $prevManifest) {
+        $pm = Get-Content $prevManifest -Raw | ConvertFrom-Json
+        foreach ($f in $pm.files) { [void]$prevSet.Add($f.objectPath) }
+    }
+
+    if ($interactive) {
+        $inp = Read-Host "Game version to publish (current latest: $prevVer, e.g. 1.0.1)"
+        if ([string]::IsNullOrWhiteSpace($inp)) { throw "Version is required." }
+        $ver = $inp.Trim()
+        $mInp = Read-Host "Mandatory update? [y/N]"
+        $isMand = $mInp -match '^(y|yes)$'
+        $mvInp = Read-Host "Minimum supported version (optional, press ENTER to skip)"
+        $minVer = $mvInp.Trim()
+        $notesPath = Read-ReleaseNotesInteractive "به‌روزرسانی بازی به نسخه $ver"
+    }
+    if ($ver -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid version '$ver' (expected X.Y.Z)." }
+
+    $cliArgs = @(
+        "publish",
+        "--source", $GameSourceDir,
+        "--out", $GameRepoDir,
+        "--version", $ver,
+        "--key", $PrivateKeyPath,
+        "--level", "6"
+    )
+    if (Test-Path $CacheBuilderPath) { $cliArgs += @("--cache-builder", $CacheBuilderPath) }
+    if ($notesPath -and (Test-Path $notesPath)) { $cliArgs += @("--notes", $notesPath) }
+    if ($isMand) { $cliArgs += "--mandatory" }
+    if (-not [string]::IsNullOrWhiteSpace($minVer)) { $cliArgs += @("--min-version", $minVer) }
+
+    Write-Host "[..] Publishing signed game release v$ver..." -ForegroundColor Cyan
+    & $PublisherExe @cliArgs | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "Game publish failed." }
+
+    # Pack ONLY manifests + NEW objects (not already in previous manifest!) into a Store-mode single ZIP
+    $newManifest = Get-Content (Join-Path $GameRepoDir "manifests\latest.json") -Raw | ConvertFrom-Json
+    $newObjPaths = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($f in $newManifest.files) {
+        if (-not $prevSet.Contains($f.objectPath)) { [void]$newObjPaths.Add($f.objectPath) }
+    }
+
+    if (-not $NoPackZip) {
+        New-Item -ItemType Directory -Path $DistDir -Force | Out-Null
+        $uploadZip = Join-Path $DistDir "server_upload_game_v${ver}.zip"
+        if (Test-Path $uploadZip) { Remove-Item $uploadZip -Force }
+        Write-Host "[..] Packing manifests + $($newObjPaths.Count) new object(s) into Store-mode ZIP..." -ForegroundColor Cyan
+        $za = [System.IO.Compression.ZipFile]::Open($uploadZip, [System.IO.Compression.ZipArchiveMode]::Create)
+        try {
+            foreach ($mfName in @("latest.json","latest.sig","v${ver}.json","v${ver}.sig")) {
+                $full = Join-Path "$GameRepoDir\manifests" $mfName
+                if (Test-Path $full) {
+                    [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($za, $full, "manifests/$mfName", [System.IO.Compression.CompressionLevel]::NoCompression) | Out-Null
+                }
+            }
+            foreach ($rel in $newObjPaths) {
+                $full = Join-Path "$GameRepoDir\objects" ($rel -replace '/', '\')
+                if (Test-Path $full) {
+                    [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($za, $full, "objects/$rel", [System.IO.Compression.CompressionLevel]::NoCompression) | Out-Null
+                }
+            }
+        }
+        finally { $za.Dispose() }
+        $umb = [Math]::Round((Get-Item $uploadZip).Length / 1MB, 2)
+        Write-Host "[OK] Server upload ZIP ready ($umb MB): $uploadZip" -ForegroundColor Green
+    }
+
+    if ($interactive -and $notesPath -and (Test-Path $notesPath)) { Remove-Item $notesPath -Force -ErrorAction SilentlyContinue }
+    Write-Host ""
+    Write-Host "=== NEXT STEP ===" -ForegroundColor Yellow
+    Write-Host "Extract server_upload_game_v${ver}.zip into GameRepo\strongholdlegends\ on https://updater.alcatrack.ir !" -ForegroundColor White
+    Write-Host "NEVER upload release.private.key!" -ForegroundColor Red
+    $revealPath = if (-not $NoPackZip -and $uploadZip -and (Test-Path $uploadZip)) { $uploadZip } else { Join-Path $GameRepoDir "manifests" }
+    Reveal-InExplorer $revealPath
+}
+
+# --- Entrypoint ---
+if ($Action -eq "menu") {
+    Clear-Host
+    $curVer = Get-CurrentCsprojVersion
+    Write-Host "==============================================================" -ForegroundColor Blue
+    Write-Host "  Stronghold Legends — Automated Release Manager (v$curVer)" -ForegroundColor Cyan
+    Write-Host "==============================================================" -ForegroundColor Blue
+    Write-Host ""
+    Write-Host "  [1] Build Initial Launcher Package (Self-Contained win-x64 ZIP / Setup.exe)"
+    Write-Host "  [2] Publish Launcher Update (Optional or Mandatory -> 1-file server ZIP)"
+    Write-Host "  [3] Publish Game Release / Delta Update (Signed Ed25519 -> 1-file server ZIP)"
+    Write-Host "  [4] Open Output Folder (_launcher\dist)"
+    Write-Host "  [0] Exit"
+    Write-Host ""
+    $choice = Read-Host "Choose an option"
+    switch ($choice.Trim()) {
+        "1" { Build-LauncherPackage -ver "" -interactive $true }
+        "2" { Publish-LauncherUpdate -ver "" -isMand $false -minVer "" -notesPath "" -interactive $true }
+        "3" { Publish-GameUpdate -ver "" -isMand $false -minVer "" -notesPath "" -interactive $true }
+        "4" { New-Item -ItemType Directory -Path $DistDir -Force | Out-Null; Start-Process explorer.exe $DistDir }
+        default { Write-Host "Exited." }
+    }
+}
+elseif ($Action -eq "build-launcher") {
+    Build-LauncherPackage -ver $Version -interactive $false
+}
+elseif ($Action -eq "update-launcher") {
+    Publish-LauncherUpdate -ver $Version -isMand $Mandatory.IsPresent -minVer $MinVersion -notesPath $NotesFile -interactive $false
+}
+elseif ($Action -eq "update-game") {
+    Publish-GameUpdate -ver $Version -isMand $Mandatory.IsPresent -minVer $MinVersion -notesPath $NotesFile -interactive $false
+}
