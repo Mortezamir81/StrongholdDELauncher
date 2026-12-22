@@ -230,16 +230,22 @@
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
-                    <!-- Launcher Self-Update Banner -->
+                    <!-- Optional Launcher Self-Update Banner -->
                     <Border Grid.Row="0" Margin="26,18,26,0" Padding="16,11" CornerRadius="11" Background="#12213A" BorderBrush="#3B82F6" BorderThickness="1"
-                            Visibility="{Binding HasLauncherUpdate, Converter={StaticResource BoolToVis}}">
+                            Visibility="{Binding ShowOptionalLauncherBanner, Converter={StaticResource BoolToVis}}">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Text="{Binding BannerText}" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="#DBEAFE" />
-                            <Button Grid.Column="1" Content="نصب آپدیت لانچر" Style="{StaticResource PrimaryButton}" Height="34" Padding="18,0" FontSize="12.5" Command="{Binding ApplyLauncherUpdateCommand}" />
+                            <Button Grid.Column="1" Content="مشاهده تغییرات" Style="{StaticResource SecondaryButton}" Height="34" Padding="13,0" FontSize="12" Command="{Binding ShowLauncherReleaseNotesCommand}" />
+                            <Button Grid.Column="3" Content="فعلاً نه" Style="{StaticResource SecondaryButton}" Height="34" Padding="13,0" FontSize="12" Command="{Binding DismissLauncherBannerCommand}" />
+                            <Button Grid.Column="5" Content="نصب آپدیت لانچر" Style="{StaticResource PrimaryButton}" Height="34" Padding="16,0" FontSize="12.5" Command="{Binding ApplyLauncherUpdateCommand}" />
                         </Grid>
                     </Border>
 
@@ -315,8 +321,47 @@
                                     <!-- Clean Spaced Action & Progress Card -->
                                     <Border Style="{StaticResource SlateCard}" Margin="0,0,0,20" Padding="22">
                                         <StackPanel>
+                                            <!-- Game Update Policy Strip (Optional = Sapphire, Mandatory = Crimson/Amber) -->
+                                            <Border CornerRadius="9" Padding="13,8" Margin="0,0,0,14" BorderThickness="1"
+                                                    Visibility="{Binding HasAnyGameUpdateNotice, Converter={StaticResource BoolToVis}}">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="#101F36" />
+                                                        <Setter Property="BorderBrush" Value="#2B5EA8" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding HasMandatoryGameUpdate}" Value="True">
+                                                                <Setter Property="Background" Value="#2A1216" />
+                                                                <Setter Property="BorderBrush" Value="#DC2626" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="12" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="{Binding GameUpdateNotice}" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="#BAE6FD" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding HasMandatoryGameUpdate}" Value="True">
+                                                                        <Setter Property="Foreground" Value="#FCA5A5" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                    <Button Grid.Column="2" Content="مشاهده تغییرات" Style="{StaticResource SecondaryButton}" Height="30" Padding="12,0" FontSize="11.5"
+                                                            Command="{Binding ShowGameReleaseNotesCommand}" />
+                                                </Grid>
+                                            </Border>
+
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="12" />
                                                     <ColumnDefinition Width="Auto" />
@@ -327,10 +372,13 @@
                                                 </Grid.ColumnDefinitions>
 
                                                 <Button Grid.Column="0" Style="{StaticResource PrimaryButton}" MinWidth="188" Content="{Binding PrimaryActionLabel}" Command="{Binding PrimaryActionCommand}" />
-                                                <Button Grid.Column="2" Style="{StaticResource SecondaryButton}" Height="44" Padding="18,0" Content="بررسی و تعمیر" Command="{Binding VerifyRepairCommand}" />
-                                                <Button Grid.Column="4" Style="{StaticResource SecondaryButton}" Height="44" Width="44" Padding="0" FontSize="16" Content="↻" ToolTip="بروزرسانی وضعیت از سرور" Command="{Binding RefreshCommand}" />
+                                                <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Height="44" Padding="16,0" Margin="10,0,0,0" Content="اجرا بدون آپدیت"
+                                                        Visibility="{Binding HasOptionalGameUpdate, Converter={StaticResource BoolToVis}}"
+                                                        Command="{Binding PlayWithoutUpdateCommand}" />
+                                                <Button Grid.Column="3" Style="{StaticResource SecondaryButton}" Height="44" Padding="18,0" Content="بررسی و تعمیر" Command="{Binding VerifyRepairCommand}" />
+                                                <Button Grid.Column="5" Style="{StaticResource SecondaryButton}" Height="44" Width="44" Padding="0" FontSize="16" Content="↻" ToolTip="بروزرسانی وضعیت از سرور" Command="{Binding RefreshCommand}" />
 
-                                                <StackPanel Grid.Column="6" VerticalAlignment="Center">
+                                                <StackPanel Grid.Column="7" VerticalAlignment="Center">
                                                     <TextBlock Text="{Binding StatusMessage}" FontSize="13.5" FontWeight="SemiBold" Foreground="#E2E8F0" TextTrimming="CharacterEllipsis" />
                                                     <TextBlock Text="{Binding ProgressDetailText}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" />
                                                 </StackPanel>
@@ -1867,6 +1915,141 @@
                         HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,40,14,0"
                         FontSize="28" Height="64" Width="46" Padding="0" Background="#CC0B111C" BorderBrush="#3B5580"
                         ToolTip="مقایسه قبلی" Command="{Binding PrevComparisonCommand}" />
+            </Grid>
+
+            <!-- RELEASE NOTES MODAL (Game & Launcher Optional/Mandatory Updates) -->
+            <Grid Grid.Row="1" Background="#D906090F" Visibility="{Binding IsReleaseNotesModalOpen, Converter={StaticResource BoolToVis}}">
+                <Border Width="540" VerticalAlignment="Center" HorizontalAlignment="Center"
+                        Background="#111722" BorderBrush="#2D4B7A" BorderThickness="1.2" CornerRadius="16" Padding="26,22">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,14">
+                            <StackPanel VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding ReleaseNotesModalTitle}" FontSize="17.5" FontWeight="Bold" Foreground="#F8FAFC" />
+                                    <Border Background="#152845" BorderBrush="#3B82F6" BorderThickness="1" CornerRadius="6" Padding="8,1.5" Margin="10,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding ReleaseNotesModalVersion}" FontSize="11" FontWeight="Bold" Foreground="#93C5FD" FlowDirection="LeftToRight" />
+                                    </Border>
+                                    <Border CornerRadius="6" Padding="8,1.5" Margin="6,0,0,0" BorderThickness="1" VerticalAlignment="Center">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="#10253D" />
+                                                <Setter Property="BorderBrush" Value="#2B5EA8" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding ReleaseNotesModalIsMandatory}" Value="True">
+                                                        <Setter Property="Background" Value="#2E1216" />
+                                                        <Setter Property="BorderBrush" Value="#DC2626" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <TextBlock Text="{Binding ReleaseNotesPolicyLabel}" FontSize="10.5" FontWeight="Bold">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="#BAE6FD" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding ReleaseNotesModalIsMandatory}" Value="True">
+                                                            <Setter Property="Foreground" Value="#FCA5A5" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock Text="قبل از نصب می‌توانید فهرست تغییرات این نسخه را بررسی کنید." FontSize="12" Foreground="{StaticResource TextMutedBrush}" Margin="0,4,0,0" />
+                            </StackPanel>
+                            <Button Style="{StaticResource ChromeBtn}" Width="32" Height="32" Content="✕" HorizontalAlignment="Right" VerticalAlignment="Top" Command="{Binding CloseReleaseNotesModalCommand}" />
+                        </Grid>
+
+                        <Border Background="#0B1018" BorderBrush="#233046" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,0,0,14">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="260">
+                                <ItemsControl ItemsSource="{Binding ReleaseNotesModalItems}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding StringFormat='•  {0}'}" FontSize="12.5" Foreground="#E2E8F0" Margin="0,4" TextWrapping="Wrap" LineHeight="22" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </Border>
+
+                        <Border Background="#101B2D" BorderBrush="#26406E" BorderThickness="1" CornerRadius="8" Padding="11,8" Margin="0,0,0,16"
+                                Visibility="{Binding ReleaseNotesModalNeedsCache, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="نکته: پس از نصب این آپدیت، کش‌های بازی به‌صورت خودکار در پس‌زمینه به‌روزرسانی می‌شوند." FontSize="11.5" Foreground="#BAE6FD" TextWrapping="Wrap" />
+                        </Border>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Height="40" Padding="18,0" Content="بستن" Command="{Binding CloseReleaseNotesModalCommand}" />
+                            <Button Grid.Column="3" Style="{StaticResource PrimaryButton}" Height="40" MinWidth="188" Content="{Binding ReleaseNotesInstallButtonLabel}" Command="{Binding InstallFromReleaseNotesCommand}" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- MANDATORY LAUNCHER UPDATE BLOCKING MODAL -->
+            <Grid Grid.Row="1" Background="#F006090F" Visibility="{Binding ShowMandatoryLauncherModal, Converter={StaticResource BoolToVis}}">
+                <Border Width="520" VerticalAlignment="Center" HorizontalAlignment="Center"
+                        Background="#111722" BorderBrush="#DC2626" BorderThickness="1.3" CornerRadius="16" Padding="28,24">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                            <Border Width="44" Height="44" CornerRadius="12" Background="#2E1216" BorderBrush="#EF4444" BorderThickness="1" Margin="0,0,14,0">
+                                <TextBlock Text="!" FontSize="24" FontWeight="Bold" Foreground="#FCA5A5" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <StackPanel VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="آپدیت اجباری لانچر" FontSize="18" FontWeight="Bold" Foreground="#F8FAFC" />
+                                    <Border Background="#2E1216" BorderBrush="#DC2626" BorderThickness="1" CornerRadius="6" Padding="8,1.5" Margin="10,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding LauncherUpdateVersion}" FontSize="11" FontWeight="Bold" Foreground="#FCA5A5" FlowDirection="LeftToRight" />
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock Text="برای ادامه استفاده از لانچر، نصب این نسخه الزامی است." FontSize="12" Foreground="{StaticResource TextMutedBrush}" Margin="0,4,0,0" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <Border Background="#0B1018" BorderBrush="#233046" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,0,0,16">
+                            <StackPanel>
+                                <TextBlock Text="تغییرات این نسخه:" FontSize="12" FontWeight="SemiBold" Foreground="#93C5FD" Margin="0,0,0,8" />
+                                <ItemsControl ItemsSource="{Binding LauncherUpdateNotes}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding StringFormat='•  {0}'}" FontSize="12" Foreground="#CBD5E1" Margin="0,3" TextWrapping="Wrap" LineHeight="20" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="{Binding LauncherUpdateError}" FontSize="12" Foreground="#F87171" TextWrapping="Wrap" Margin="0,0,0,12">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding LauncherUpdateError}" Value="">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Height="42" Padding="18,0" Content="بستن برنامه" Command="{Binding ExitAppCommand}" />
+                            <Button Grid.Column="3" Style="{StaticResource PrimaryButton}" Height="42" MinWidth="188" Content="{Binding LauncherUpdateButtonLabel}" Command="{Binding ApplyLauncherUpdateCommand}" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
             </Grid>
         </Grid>
     </Border>

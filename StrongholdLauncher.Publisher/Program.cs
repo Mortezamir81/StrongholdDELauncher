@@ -57,13 +57,14 @@ internal static class Program
 
               publish --source <gameDir> --out <serverGameRepoDir> --version <X.Y.Z>
                       [--prev <oldManifest.json>] [--notes <notes.txt>] [--key <release.private.key>]
-                      [--cache-builder <cache_builder.exe>] [--level <1..19>] [--dry-run]
+                      [--cache-builder <cache_builder.exe>] [--mandatory] [--min-version <X.Y.Z>]
+                      [--level <1..19>] [--dry-run]
                   Compares game folder against previous manifest, compresses ONLY new/changed
                   files as content-addressed .zst objects, signs manifest with Ed25519, and
                   writes manifests/vX.Y.Z.json + latest.json + latest.sig.
 
               pack-launcher --source <launcherPublishDir> --out <AppUpdaterApiDir> --version <X.Y.Z>
-                            [--notes <notes.txt>]
+                            [--notes <notes.txt>] [--mandatory] [--min-version <X.Y.Z>]
                   Copies self-update launcher build into AppUpdaterApi HostedUpdates and creates
                   updates/strongholdlauncher/Launcher Core/vX.Y.Z.json.
             """);
@@ -260,6 +261,9 @@ internal static class Program
             return 0;
         }
 
+        var isMandatory = opts.ContainsKey("mandatory");
+        opts.TryGetValue("min-version", out var minVersion);
+
         var manifest = new GameManifest
         {
             SchemaVersion = 1,
@@ -272,8 +276,12 @@ internal static class Program
             Files = manifestFiles,
             DeletedFiles = deleted,
             PreserveIfExists = ["sh2perf.ini", "dxvk.conf", "sh2perf.asi"],
-            RequiresCacheRebuild = prev is null || cacheAffected
+            RequiresCacheRebuild = prev is null || cacheAffected,
+            IsMandatory = isMandatory,
+            MinSupportedVersion = string.IsNullOrWhiteSpace(minVersion) ? null : minVersion.Trim()
         };
+        Console.WriteLine($"Update policy: {(isMandatory ? "MANDATORY" : "OPTIONAL")}" +
+                          (string.IsNullOrWhiteSpace(minVersion) ? "" : $" (minSupportedVersion={minVersion.Trim()})"));
 
         var manifestsDir = Path.Combine(outDir, "manifests");
         Directory.CreateDirectory(manifestsDir);
@@ -326,6 +334,9 @@ internal static class Program
             notes.AddRange(File.ReadAllLines(np).Where(l => !string.IsNullOrWhiteSpace(l)).Select(l => l.Trim()));
         if (notes.Count == 0) notes.Add($"به‌روزرسانی لانچر به نسخه {version}");
 
+        var isMandatory = opts.ContainsKey("mandatory");
+        opts.TryGetValue("min-version", out var minVersion);
+
         var defDir = Path.Combine(apiDir, "updates", "strongholdlauncher", "Launcher Core");
         Directory.CreateDirectory(defDir);
         var defObj = new
@@ -334,10 +345,12 @@ internal static class Program
             LatestVersion = version,
             ReleaseNotes = notes,
             DownloadUrl = "",
-            IgnorePatterns = new[] { ".log", ".tmp", "settings.json" }
+            IgnorePatterns = new[] { ".log", ".tmp", "settings.json" },
+            IsMandatory = isMandatory,
+            MinSupportedVersion = string.IsNullOrWhiteSpace(minVersion) ? "" : minVersion.Trim()
         };
         File.WriteAllText(Path.Combine(defDir, $"v{version}.json"), JsonSerializer.Serialize(defObj, JsonPretty), new UTF8Encoding(false));
-        Console.WriteLine($"[OK] Packed {count} launcher files as v{version} into {apiDir}");
+        Console.WriteLine($"[OK] Packed {count} launcher files as v{version} ({(isMandatory ? "MANDATORY" : "OPTIONAL")}) into {apiDir}");
         return 0;
     }
 

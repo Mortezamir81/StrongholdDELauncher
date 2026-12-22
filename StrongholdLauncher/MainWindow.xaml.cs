@@ -245,7 +245,8 @@ public partial class MainWindow : Window
     {
         if (e.Key == Key.Escape)
         {
-            if (_vm.IsLightboxOpen) { OnLightboxResetClick(sender, e); _vm.IsLightboxOpen = false; e.Handled = true; }
+            if (_vm.IsReleaseNotesModalOpen) { _vm.IsReleaseNotesModalOpen = false; e.Handled = true; }
+            else if (_vm.IsLightboxOpen) { OnLightboxResetClick(sender, e); _vm.IsLightboxOpen = false; e.Handled = true; }
             else if (_vm.IsCompareFullscreen) { _vm.IsCompareFullscreen = false; e.Handled = true; }
         }
         else if (_vm.IsLightboxOpen)

@@ -47,6 +47,14 @@ public sealed class GameManifest
     /// <summary>True when cache_builder.exe should run locally after update to regenerate ui/shader caches.</summary>
     [JsonPropertyName("requiresCacheRebuild")]
     public bool RequiresCacheRebuild { get; set; } = true;
+
+    /// <summary>When true, players must install this update before launching the game.</summary>
+    [JsonPropertyName("isMandatory")]
+    public bool IsMandatory { get; set; } = false;
+
+    /// <summary>Optional minimum supported game version; clients below this version are forced to update.</summary>
+    [JsonPropertyName("minSupportedVersion")]
+    public string? MinSupportedVersion { get; set; }
 }
 
 public sealed class ManifestFile

@@ -372,13 +372,18 @@ public sealed class DownloadEngine
             catch { }
         }
 
-        // Clean staging dir on full success
+        // Clean staging dir (including any orphaned .zst.part files from older aborted runs) on full success
         try
         {
             var sp = GetStatePath(installDir);
             if (File.Exists(sp)) File.Delete(sp);
-            if (Directory.Exists(stagingDir) && !Directory.EnumerateFileSystemEntries(stagingDir).Any())
-                Directory.Delete(stagingDir);
+            if (Directory.Exists(stagingDir))
+            {
+                foreach (var orphan in Directory.GetFiles(stagingDir, "*.zst.part"))
+                    try { File.Delete(orphan); } catch { }
+                if (!Directory.EnumerateFileSystemEntries(stagingDir).Any())
+                    Directory.Delete(stagingDir);
+            }
         }
         catch { }
 

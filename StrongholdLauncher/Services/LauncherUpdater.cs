@@ -9,7 +9,7 @@ using StrongholdLauncher.Core.Security;
 
 namespace StrongholdLauncher.Services;
 
-public sealed record LauncherUpdateInfo(string LatestVersion, List<string> ReleaseNotes, bool HasUpdate);
+public sealed record LauncherUpdateInfo(string LatestVersion, List<string> ReleaseNotes, bool HasUpdate, bool IsMandatory = false);
 
 /// <summary>
 /// Connects directly to H:\Projects\AppUpdaterApi for self-updating the launcher itself.
@@ -40,7 +40,13 @@ public sealed class LauncherUpdater
                 foreach (var n in rn.EnumerateArray())
                     if (n.GetString() is string s) notes.Add(s);
             bool hasUpd = Version.TryParse(latest, out var lv) && Version.TryParse(CurrentVersion, out var cv) && lv > cv;
-            return new LauncherUpdateInfo(latest, notes, hasUpd);
+            bool isMandatory = core.TryGetProperty("isMandatory", out var im) && im.ValueKind == JsonValueKind.True;
+            if (!isMandatory && core.TryGetProperty("minSupportedVersion", out var mv) && mv.ValueKind == JsonValueKind.String &&
+                Version.TryParse(mv.GetString(), out var minVer) && Version.TryParse(CurrentVersion, out var curVer) && curVer < minVer)
+            {
+                isMandatory = true;
+            }
+            return new LauncherUpdateInfo(latest, notes, hasUpd, hasUpd && isMandatory);
         }
         catch { return null; }
     }
@@ -95,7 +101,7 @@ public sealed class LauncherUpdater
             :waitloop
             tasklist /FI "PID eq {pid}" 2>NUL | find /I "{pid}" >NUL
             if not errorlevel 1 (
-              timeout /t 1 /nobreak >NUL
+              ping -n 2 127.0.0.1 >NUL
               goto waitloop
             )
             xcopy /E /Y /I "{extractDir}\*" "{appDir}\" >NUL

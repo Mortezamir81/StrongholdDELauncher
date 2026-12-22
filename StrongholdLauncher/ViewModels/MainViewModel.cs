@@ -149,7 +149,13 @@ public sealed class MainViewModel : ObservableObject
     private string _statusMessage = "در حال بررسی وضعیت سرور و فایل‌های بازی...";
     private string _bannerText = "";
     private bool _hasLauncherUpdate;
+    private bool _isLauncherUpdateMandatory;
+    private bool _launcherBannerDismissed;
+    private bool _isApplyingLauncherUpdate;
+    private string _launcherUpdateError = "";
+    private string _launcherUpdateVersion = "";
     private LauncherUpdateInfo? _pendingLauncherUpdate;
+    public ObservableCollection<string> LauncherUpdateNotes { get; } = [];
 
     // Auth fields
     private static readonly Regex UsernameRx = new(@"^[a-zA-Z0-9_.-]{3,32}$", RegexOptions.Compiled);
@@ -192,6 +198,17 @@ public sealed class MainViewModel : ObservableObject
     private bool _hasResumableDownload;
     private bool _isGameInstalled;
     private bool _hasGameUpdate;
+    private bool _hasMandatoryGameUpdate;
+    private string _gameUpdateNotice = "";
+
+    // Release Notes Modal (for both Game and Launcher updates before installing)
+    private bool _isReleaseNotesModalOpen;
+    private bool _releaseNotesForLauncher;
+    private string _releaseNotesModalTitle = "";
+    private string _releaseNotesModalVersion = "";
+    private bool _releaseNotesModalIsMandatory;
+    private bool _releaseNotesModalNeedsCache;
+    public ObservableCollection<string> ReleaseNotesModalItems { get; } = [];
     private double _progressPercent;
     private string _progressSpeedText = "";
     private string _progressEtaText = "";
@@ -278,10 +295,17 @@ public sealed class MainViewModel : ObservableObject
 
     // Commands
     public AsyncRelayCommand PrimaryActionCommand { get; }
+    public RelayCommand PlayWithoutUpdateCommand { get; }
     public RelayCommand PauseDownloadCommand { get; }
     public AsyncRelayCommand VerifyRepairCommand { get; }
     public AsyncRelayCommand RebuildCachesCommand { get; }
     public AsyncRelayCommand ApplyLauncherUpdateCommand { get; }
+    public RelayCommand DismissLauncherBannerCommand { get; }
+    public RelayCommand ShowLauncherReleaseNotesCommand { get; }
+    public RelayCommand ShowGameReleaseNotesCommand { get; }
+    public RelayCommand CloseReleaseNotesModalCommand { get; }
+    public AsyncRelayCommand InstallFromReleaseNotesCommand { get; }
+    public RelayCommand ExitAppCommand { get; }
     public RelayCommand DismissAvAlertCommand { get; }
     public AsyncRelayCommand RefreshCommand { get; }
     public RelayCommand BrowseInstallDirCommand { get; }
@@ -375,10 +399,17 @@ public sealed class MainViewModel : ObservableObject
 
         // Wire commands
         PrimaryActionCommand = new AsyncRelayCommand(OnPrimaryActionAsync);
+        PlayWithoutUpdateCommand = new RelayCommand(LaunchGame, () => !_isBusy && _isGameInstalled && !_hasMandatoryGameUpdate && !ShowMandatoryLauncherModal);
         PauseDownloadCommand = new RelayCommand(PauseDownload, () => _isBusy);
         VerifyRepairCommand = new AsyncRelayCommand(VerifyAndRepairAsync, () => !_isBusy);
         RebuildCachesCommand = new AsyncRelayCommand(RebuildCachesAsync, () => !_isBusy && _isGameInstalled);
-        ApplyLauncherUpdateCommand = new AsyncRelayCommand(ApplyLauncherUpdateAsync);
+        ApplyLauncherUpdateCommand = new AsyncRelayCommand(ApplyLauncherUpdateAsync, () => !_isApplyingLauncherUpdate);
+        DismissLauncherBannerCommand = new RelayCommand(() => { _launcherBannerDismissed = true; OnPropertyChanged(nameof(ShowOptionalLauncherBanner)); });
+        ShowLauncherReleaseNotesCommand = new RelayCommand(OpenLauncherReleaseNotes);
+        ShowGameReleaseNotesCommand = new RelayCommand(OpenGameReleaseNotes);
+        CloseReleaseNotesModalCommand = new RelayCommand(() => IsReleaseNotesModalOpen = false);
+        InstallFromReleaseNotesCommand = new AsyncRelayCommand(InstallFromReleaseNotesAsync);
+        ExitAppCommand = new RelayCommand(() => Application.Current.Shutdown());
         DismissAvAlertCommand = new RelayCommand(() => IsAvAlertOpen = false);
         RefreshCommand = new AsyncRelayCommand(InitializeOnlineAsync);
         BrowseInstallDirCommand = new RelayCommand(BrowseInstallDir);
@@ -580,7 +611,118 @@ public sealed class MainViewModel : ObservableObject
     }
     public string StatusMessage { get => _statusMessage; set => SetProperty(ref _statusMessage, value); }
     public string BannerText { get => _bannerText; set => SetProperty(ref _bannerText, value); }
-    public bool HasLauncherUpdate { get => _hasLauncherUpdate; set => SetProperty(ref _hasLauncherUpdate, value); }
+    public bool HasLauncherUpdate
+    {
+        get => _hasLauncherUpdate;
+        set
+        {
+            if (SetProperty(ref _hasLauncherUpdate, value))
+            {
+                OnPropertyChanged(nameof(ShowOptionalLauncherBanner));
+                OnPropertyChanged(nameof(ShowMandatoryLauncherModal));
+            }
+        }
+    }
+    public bool IsLauncherUpdateMandatory
+    {
+        get => _isLauncherUpdateMandatory;
+        set
+        {
+            if (SetProperty(ref _isLauncherUpdateMandatory, value))
+            {
+                OnPropertyChanged(nameof(ShowOptionalLauncherBanner));
+                OnPropertyChanged(nameof(ShowMandatoryLauncherModal));
+            }
+        }
+    }
+    public bool ShowOptionalLauncherBanner => HasLauncherUpdate && !IsLauncherUpdateMandatory && !_launcherBannerDismissed;
+    public bool ShowMandatoryLauncherModal => HasLauncherUpdate && IsLauncherUpdateMandatory;
+    public bool IsApplyingLauncherUpdate
+    {
+        get => _isApplyingLauncherUpdate;
+        set
+        {
+            if (SetProperty(ref _isApplyingLauncherUpdate, value))
+            {
+                OnPropertyChanged(nameof(LauncherUpdateButtonLabel));
+                ApplyLauncherUpdateCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+    public string LauncherUpdateButtonLabel => IsApplyingLauncherUpdate ? "در حال دانلود و نصب..." : "دانلود و نصب آپدیت";
+    public string LauncherUpdateError { get => _launcherUpdateError; set => SetProperty(ref _launcherUpdateError, value); }
+    public string LauncherUpdateVersion { get => _launcherUpdateVersion; set => SetProperty(ref _launcherUpdateVersion, value); }
+    public bool HasOptionalGameUpdate => _hasGameUpdate && !_hasMandatoryGameUpdate && !_isBusy && !_hasResumableDownload;
+    public bool HasMandatoryGameUpdate
+    {
+        get => _hasMandatoryGameUpdate;
+        set
+        {
+            if (SetProperty(ref _hasMandatoryGameUpdate, value))
+            {
+                OnPropertyChanged(nameof(HasOptionalGameUpdate));
+                OnPropertyChanged(nameof(HasAnyGameUpdateNotice));
+            }
+        }
+    }
+    public bool HasAnyGameUpdateNotice => _hasGameUpdate && !_isBusy && !_hasResumableDownload;
+    public string GameUpdateNotice { get => _gameUpdateNotice; set => SetProperty(ref _gameUpdateNotice, value); }
+    public bool IsReleaseNotesModalOpen { get => _isReleaseNotesModalOpen; set => SetProperty(ref _isReleaseNotesModalOpen, value); }
+    public string ReleaseNotesModalTitle { get => _releaseNotesModalTitle; set => SetProperty(ref _releaseNotesModalTitle, value); }
+    public string ReleaseNotesModalVersion { get => _releaseNotesModalVersion; set => SetProperty(ref _releaseNotesModalVersion, value); }
+    public bool ReleaseNotesModalIsMandatory
+    {
+        get => _releaseNotesModalIsMandatory;
+        set
+        {
+            if (SetProperty(ref _releaseNotesModalIsMandatory, value))
+                OnPropertyChanged(nameof(ReleaseNotesPolicyLabel));
+        }
+    }
+    public string ReleaseNotesPolicyLabel => ReleaseNotesModalIsMandatory ? "اجباری" : "اختیاری";
+    public bool ReleaseNotesModalNeedsCache { get => _releaseNotesModalNeedsCache; set => SetProperty(ref _releaseNotesModalNeedsCache, value); }
+    public string ReleaseNotesInstallButtonLabel => _releaseNotesForLauncher ? "نصب آپدیت لانچر" : "دانلود و نصب آپدیت بازی";
+
+    private void OpenLauncherReleaseNotes()
+    {
+        if (_pendingLauncherUpdate is null) return;
+        _releaseNotesForLauncher = true;
+        ReleaseNotesModalTitle = "تغییرات نسخه جدید لانچر";
+        ReleaseNotesModalVersion = $"v{_pendingLauncherUpdate.LatestVersion}";
+        ReleaseNotesModalIsMandatory = _pendingLauncherUpdate.IsMandatory;
+        ReleaseNotesModalNeedsCache = false;
+        ReleaseNotesModalItems.Clear();
+        if (_pendingLauncherUpdate.ReleaseNotes.Count > 0)
+            foreach (var n in _pendingLauncherUpdate.ReleaseNotes) ReleaseNotesModalItems.Add(n);
+        else
+            ReleaseNotesModalItems.Add("بهبود پایداری و رفع اشکالات جزئی.");
+        OnPropertyChanged(nameof(ReleaseNotesInstallButtonLabel));
+        IsReleaseNotesModalOpen = true;
+    }
+
+    private void OpenGameReleaseNotes()
+    {
+        if (_remoteManifest is null) return;
+        _releaseNotesForLauncher = false;
+        ReleaseNotesModalTitle = "تغییرات نسخه جدید بازی";
+        ReleaseNotesModalVersion = $"v{_remoteManifest.Version}";
+        ReleaseNotesModalIsMandatory = HasMandatoryGameUpdate;
+        ReleaseNotesModalNeedsCache = _remoteManifest.RequiresCacheRebuild;
+        ReleaseNotesModalItems.Clear();
+        if (_remoteManifest.ReleaseNotes.Count > 0)
+            foreach (var n in _remoteManifest.ReleaseNotes) ReleaseNotesModalItems.Add(n);
+        else
+            ReleaseNotesModalItems.Add("بهبود عملکرد و رفع اشکالات جزئی.");
+        OnPropertyChanged(nameof(ReleaseNotesInstallButtonLabel));
+        IsReleaseNotesModalOpen = true;
+    }
+
+    private async Task InstallFromReleaseNotesAsync()
+    {
+        IsReleaseNotesModalOpen = false;
+        if (_releaseNotesForLauncher) await ApplyLauncherUpdateAsync();
+        else await StartDownloadOrUpdateAsync(forceVerifyAll: false);
+    }
     public string PrimaryActionLabel { get => _primaryActionLabel; set => SetProperty(ref _primaryActionLabel, value); }
     public bool IsBusy
     {
@@ -1032,8 +1174,11 @@ public sealed class MainViewModel : ObservableObject
         if (_isBusy) PrimaryActionLabel = "در حال انجام...";
         else if (_hasResumableDownload) PrimaryActionLabel = "ادامه دانلود";
         else if (!_isGameInstalled) PrimaryActionLabel = "دانلود و نصب بازی";
+        else if (_hasMandatoryGameUpdate) PrimaryActionLabel = "آپدیت اجباری بازی";
         else if (_hasGameUpdate) PrimaryActionLabel = "به‌روزرسانی بازی";
         else PrimaryActionLabel = "شروع بازی";
+        OnPropertyChanged(nameof(HasOptionalGameUpdate));
+        OnPropertyChanged(nameof(HasAnyGameUpdateNotice));
     }
 
     private static string CleanNetworkError(string msg)
@@ -1065,9 +1210,26 @@ public sealed class MainViewModel : ObservableObject
             IsServerOnline = content != null || upd != null;
             if (upd is { HasUpdate: true })
             {
+                if (!string.Equals(_launcherUpdateVersion, upd.LatestVersion, StringComparison.OrdinalIgnoreCase))
+                    _launcherBannerDismissed = false;
                 _pendingLauncherUpdate = upd;
+                LauncherUpdateVersion = $"v{upd.LatestVersion}";
+                LauncherUpdateError = "";
+                LauncherUpdateNotes.Clear();
+                foreach (var n in upd.ReleaseNotes) LauncherUpdateNotes.Add(n);
+                IsLauncherUpdateMandatory = upd.IsMandatory;
                 HasLauncherUpdate = true;
-                BannerText = $"نسخه جدید لانچر (v{upd.LatestVersion}) آماده است!";
+                BannerText = upd.IsMandatory
+                    ? $"آپدیت اجباری لانچر (v{upd.LatestVersion}) الزامی است!"
+                    : $"نسخه جدید لانچر (v{upd.LatestVersion}) آماده است! (اختیاری)";
+                OnPropertyChanged(nameof(ShowOptionalLauncherBanner));
+                OnPropertyChanged(nameof(ShowMandatoryLauncherModal));
+            }
+            else
+            {
+                _pendingLauncherUpdate = null;
+                IsLauncherUpdateMandatory = false;
+                HasLauncherUpdate = false;
             }
 
             if (content != null) ApplyContent(content);
@@ -1080,9 +1242,26 @@ public sealed class MainViewModel : ObservableObject
                     _remoteManifest = manifest;
                     LatestVersionText = $"v{manifest.Version}";
                     _hasGameUpdate = _isGameInstalled && manifest.Version != Settings.InstalledGameVersion;
+                    bool isForcedGame = false;
+                    if (_hasGameUpdate)
+                    {
+                        isForcedGame = manifest.IsMandatory;
+                        if (!isForcedGame && !string.IsNullOrWhiteSpace(manifest.MinSupportedVersion) &&
+                            Version.TryParse(manifest.MinSupportedVersion, out var minVer) &&
+                            Version.TryParse(Settings.InstalledGameVersion, out var curVer) && curVer < minVer)
+                        {
+                            isForcedGame = true;
+                        }
+                    }
+                    HasMandatoryGameUpdate = isForcedGame;
+                    GameUpdateNotice = !_hasGameUpdate
+                        ? ""
+                        : (isForcedGame
+                            ? $"آپدیت اجباری v{manifest.Version} — برای ادامه بازی باید این نسخه نصب شود."
+                            : $"آپدیت اختیاری v{manifest.Version} در دسترس است — می‌توانید آپدیت کنید یا مستقیم بازی را اجرا نمایید.");
                     IsServerOnline = true;
                     StatusMessage = _hasGameUpdate
-                        ? $"آپدیت جدید v{manifest.Version} در دسترس است!"
+                        ? (isForcedGame ? $"آپدیت اجباری v{manifest.Version} لازم است!" : $"آپدیت اختیاری v{manifest.Version} در دسترس است.")
                         : (_isGameInstalled ? "بازی آماده اجراست." : $"نسخه v{manifest.Version} آماده دانلود و نصب است.");
                 }
                 catch (Exception ex)
@@ -1142,6 +1321,7 @@ public sealed class MainViewModel : ObservableObject
     // --- Game Launch / Download / Update / Verify ---
     private async Task OnPrimaryActionAsync()
     {
+        if (ShowMandatoryLauncherModal) return;
         if (_isGameInstalled && !_hasGameUpdate && !_hasResumableDownload)
         {
             LaunchGame();
@@ -1157,6 +1337,12 @@ public sealed class MainViewModel : ObservableObject
 
     private void LaunchGame()
     {
+        if (ShowMandatoryLauncherModal) return;
+        if (_hasMandatoryGameUpdate)
+        {
+            StatusMessage = "برای اجرای بازی ابتدا باید آپدیت اجباری را نصب کنید.";
+            return;
+        }
         var exePath = Path.Combine(Settings.GameInstallDir, "StrongholdLegends.exe");
         var asiPath = Path.Combine(Settings.GameInstallDir, "sh2perf.asi");
         if (!File.Exists(exePath) || !File.Exists(asiPath))
@@ -1277,6 +1463,8 @@ public sealed class MainViewModel : ObservableObject
             Settings.InstalledGameVersion = manifest.Version;
             _settingsStore.Save(Settings);
             _hasGameUpdate = false;
+            HasMandatoryGameUpdate = false;
+            GameUpdateNotice = "";
             _hasResumableDownload = false;
             OnPropertyChanged(nameof(ShowProgressBar));
 
@@ -1418,15 +1606,31 @@ public sealed class MainViewModel : ObservableObject
 
     private async Task ApplyLauncherUpdateAsync()
     {
-        if (_pendingLauncherUpdate is null) return;
+        if (_pendingLauncherUpdate is null || _isApplyingLauncherUpdate) return;
+        IsApplyingLauncherUpdate = true;
+        LauncherUpdateError = "";
         StatusMessage = "در حال دانلود و نصب آپدیت لانچر...";
         try
         {
             var started = await _launcherUpdater.DownloadAndApplyAsync();
             if (started) Application.Current.Shutdown();
-            else { HasLauncherUpdate = false; StatusMessage = "لانچر در آخرین نسخه است."; }
+            else
+            {
+                IsLauncherUpdateMandatory = false;
+                HasLauncherUpdate = false;
+                StatusMessage = "لانچر در آخرین نسخه است.";
+            }
         }
-        catch (Exception ex) { StatusMessage = CleanNetworkError(ex.Message); }
+        catch (Exception ex)
+        {
+            var clean = CleanNetworkError(ex.Message);
+            LauncherUpdateError = clean;
+            StatusMessage = clean;
+        }
+        finally
+        {
+            IsApplyingLauncherUpdate = false;
+        }
     }
 
     private void ShowAvBlockedAlert(string filesText)
