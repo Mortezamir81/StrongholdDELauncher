@@ -20,6 +20,92 @@ public sealed class GalleryVm : ObservableObject
     public bool IsSelected { get => _isSelected; set => SetProperty(ref _isSelected, value); }
 }
 
+public sealed class TicketSummaryVm : ObservableObject
+{
+    private bool _isSelected;
+    public long Id { get; init; }
+    public string Title { get; init; } = "";
+    public string Category { get; init; } = "";
+    public string Status { get; init; } = "open";
+    public string StatusLabel { get; init; } = "باز";
+    public string UpdatedShamsi { get; init; } = "";
+    public int MessageCount { get; init; }
+    public bool IsSelected { get => _isSelected; set => SetProperty(ref _isSelected, value); }
+
+    public static TicketSummaryVm FromDto(TicketSummaryDto dto)
+    {
+        var norm = PersianDateHelper.NormalizeStatus(dto.Status);
+        return new TicketSummaryVm
+        {
+            Id = dto.Id,
+            Title = dto.Title,
+            Category = dto.Category,
+            Status = norm,
+            StatusLabel = PersianDateHelper.TranslateTicketStatus(norm),
+            UpdatedShamsi = PersianDateHelper.FormatUtcToLocalShamsi(
+                string.IsNullOrWhiteSpace(dto.UpdatedUtc) ? dto.CreatedUtc : dto.UpdatedUtc, includeTime: true),
+            MessageCount = dto.MessageCount
+        };
+    }
+}
+
+public sealed class TicketMessageVm
+{
+    public long Id { get; init; }
+    public bool IsAdmin { get; init; }
+    public bool IsUser => !IsAdmin;
+    public string SenderName { get; init; } = "";
+    public string SenderBadge { get; init; } = "";
+    public string Body { get; init; } = "";
+    public string CreatedShamsi { get; init; } = "";
+    public string? AttachmentName { get; init; }
+    public bool HasAttachment => !string.IsNullOrWhiteSpace(AttachmentName);
+
+    public static TicketMessageVm FromDto(TicketMessageDto dto)
+    {
+        var isAdmin = string.Equals(dto.SenderRole, "admin", StringComparison.OrdinalIgnoreCase);
+        return new TicketMessageVm
+        {
+            Id = dto.Id,
+            IsAdmin = isAdmin,
+            SenderName = dto.SenderName,
+            SenderBadge = isAdmin ? "پشتیبانی" : "شما",
+            Body = dto.Body,
+            CreatedShamsi = PersianDateHelper.FormatUtcToLocalShamsi(dto.CreatedUtc, includeTime: true),
+            AttachmentName = dto.AttachmentName
+        };
+    }
+}
+
+public sealed class TicketDetailVm
+{
+    public long Id { get; init; }
+    public string Title { get; init; } = "";
+    public string Category { get; init; } = "";
+    public string Status { get; init; } = "open";
+    public string StatusLabel { get; init; } = "باز";
+    public string UpdatedShamsi { get; init; } = "";
+    public ObservableCollection<TicketMessageVm> Messages { get; } = [];
+
+    public static TicketDetailVm FromDto(TicketDetailDto dto)
+    {
+        var norm = PersianDateHelper.NormalizeStatus(dto.Status);
+        var vm = new TicketDetailVm
+        {
+            Id = dto.Id,
+            Title = dto.Title,
+            Category = dto.Category,
+            Status = norm,
+            StatusLabel = PersianDateHelper.TranslateTicketStatus(norm),
+            UpdatedShamsi = PersianDateHelper.FormatUtcToLocalShamsi(
+                string.IsNullOrWhiteSpace(dto.UpdatedUtc) ? dto.CreatedUtc : dto.UpdatedUtc, includeTime: true)
+        };
+        foreach (var m in dto.Messages)
+            vm.Messages.Add(TicketMessageVm.FromDto(m));
+        return vm;
+    }
+}
+
 public sealed class CompareVm : ObservableObject
 {
     private bool _isSelected;
@@ -147,10 +233,15 @@ public sealed class MainViewModel : ObservableObject
     private GalleryVm? _lightboxItem;
 
     // Tickets
-    public ObservableCollection<TicketSummaryDto> Tickets { get; } = [];
+    public event Action? ScrollChatToBottomRequested;
+    public ObservableCollection<TicketSummaryVm> Tickets { get; } = [];
     public string[] TicketCategories { get; } = ["باگ / کرش", "آپدیت و دانلود", "مالتی‌پلیر", "ترجمه فارسی", "پیشنهاد", "سایر"];
     public bool NoTickets => Tickets.Count == 0;
-    private TicketDetailDto? _selectedTicket;
+    private bool _isTicketsLoading;
+    private bool _isTicketDetailLoading;
+    private bool _isTicketSending;
+    private bool _isNewTicketMode = true;
+    private TicketDetailVm? _selectedTicket;
     private string _newTicketTitle = "";
     private string _newTicketCategory = "باگ / کرش";
     private string _newTicketBody = "";
@@ -158,6 +249,7 @@ public sealed class MainViewModel : ObservableObject
     private bool _attachSystemLog = true;
     private string _replyBody = "";
     private string _ticketFeedback = "";
+    private bool _ticketFeedbackIsError;
 
     // Settings bound to UI
     public LauncherSettings Settings { get; }
@@ -209,6 +301,8 @@ public sealed class MainViewModel : ObservableObject
     public AsyncRelayCommand SubmitTicketCommand { get; }
     public AsyncRelayCommand SendReplyCommand { get; }
     public RelayCommand PickAttachmentCommand { get; }
+    public RelayCommand ClearAttachmentCommand { get; }
+    public RelayCommand NewTicketModeCommand { get; }
     public AsyncRelayCommand SelectTicketCommand { get; }
 
     // Install Modal commands
@@ -261,7 +355,13 @@ public sealed class MainViewModel : ObservableObject
         _settingRequireSig = Settings.RequireManifestSignature;
         _settingPublicKey = Settings.ManifestPublicKeyBase64;
 
-        Tickets.CollectionChanged += (_, _) => OnPropertyChanged(nameof(NoTickets));
+        Tickets.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(NoTickets));
+            OnPropertyChanged(nameof(ShowEmptyTickets));
+            OnPropertyChanged(nameof(ShowTicketListContent));
+            OnPropertyChanged(nameof(TicketsCountText));
+        };
         SeedDefaultAboutContent();
         LoadGameConfigIntoUi();
         RefreshLocalGameState();
@@ -292,13 +392,15 @@ public sealed class MainViewModel : ObservableObject
         NextComparisonCommand = new RelayCommand(() => StepComparison(1));
         OpenCompareFullscreenCommand = new RelayCommand(() => { if (SelectedComparison != null) IsCompareFullscreen = true; });
         CloseCompareFullscreenCommand = new RelayCommand(() => IsCompareFullscreen = false);
-        LoadTicketsCommand = new AsyncRelayCommand(LoadTicketsAsync);
-        SubmitTicketCommand = new AsyncRelayCommand(SubmitTicketAsync);
-        SendReplyCommand = new AsyncRelayCommand(SendReplyAsync);
+        LoadTicketsCommand = new AsyncRelayCommand(LoadTicketsAsync, () => !_isTicketsLoading);
+        SubmitTicketCommand = new AsyncRelayCommand(SubmitTicketAsync, () => !_isTicketSending);
+        SendReplyCommand = new AsyncRelayCommand(SendReplyAsync, () => !_isTicketSending);
         PickAttachmentCommand = new RelayCommand(PickAttachment);
+        ClearAttachmentCommand = new RelayCommand(() => NewTicketAttachment = "");
+        NewTicketModeCommand = new RelayCommand(OpenNewTicketMode);
         SelectTicketCommand = new AsyncRelayCommand(async o =>
         {
-            if (o is TicketSummaryDto s) await OpenTicketAsync(s.Id);
+            if (o is TicketSummaryVm s) await OpenTicketAsync(s.Id);
         });
 
         BrowseInstallModalDirCommand = new RelayCommand(BrowseInstallModalDir);
@@ -548,7 +650,70 @@ public sealed class MainViewModel : ObservableObject
     }
     public bool IsLightboxOpen { get => _isLightboxOpen; set => SetProperty(ref _isLightboxOpen, value); }
     public GalleryVm? LightboxItem { get => _lightboxItem; set => SetProperty(ref _lightboxItem, value); }
-    public TicketDetailDto? SelectedTicket { get => _selectedTicket; set => SetProperty(ref _selectedTicket, value); }
+    public bool IsTicketsLoading
+    {
+        get => _isTicketsLoading;
+        set
+        {
+            if (SetProperty(ref _isTicketsLoading, value))
+            {
+                OnPropertyChanged(nameof(ShowEmptyTickets));
+                OnPropertyChanged(nameof(ShowTicketListContent));
+                LoadTicketsCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+    public bool IsTicketDetailLoading
+    {
+        get => _isTicketDetailLoading;
+        set
+        {
+            if (SetProperty(ref _isTicketDetailLoading, value))
+                OnPropertyChanged(nameof(ShowTicketChatPanel));
+        }
+    }
+    public bool IsTicketSending
+    {
+        get => _isTicketSending;
+        set
+        {
+            if (SetProperty(ref _isTicketSending, value))
+            {
+                SubmitTicketCommand.RaiseCanExecuteChanged();
+                SendReplyCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+    public bool IsNewTicketMode
+    {
+        get => _isNewTicketMode;
+        set
+        {
+            if (SetProperty(ref _isNewTicketMode, value))
+            {
+                OnPropertyChanged(nameof(ShowNewTicketForm));
+                OnPropertyChanged(nameof(ShowTicketChatPanel));
+            }
+        }
+    }
+    public bool ShowEmptyTickets => !IsTicketsLoading && Tickets.Count == 0;
+    public bool ShowTicketListContent => !IsTicketsLoading && Tickets.Count > 0;
+    public bool ShowNewTicketForm => IsNewTicketMode || (SelectedTicket == null && !IsTicketDetailLoading);
+    public bool ShowTicketChatPanel => !IsNewTicketMode && SelectedTicket != null && !IsTicketDetailLoading;
+    public string TicketsCountText => Tickets.Count > 0 ? $"{Tickets.Count}" : "0";
+    public TicketDetailVm? SelectedTicket
+    {
+        get => _selectedTicket;
+        set
+        {
+            if (SetProperty(ref _selectedTicket, value))
+            {
+                SyncSelectedTicketHighlight();
+                OnPropertyChanged(nameof(ShowNewTicketForm));
+                OnPropertyChanged(nameof(ShowTicketChatPanel));
+            }
+        }
+    }
     public string NewTicketTitle { get => _newTicketTitle; set => SetProperty(ref _newTicketTitle, value); }
     public string NewTicketCategory { get => _newTicketCategory; set => SetProperty(ref _newTicketCategory, value); }
     public string NewTicketBody { get => _newTicketBody; set => SetProperty(ref _newTicketBody, value); }
@@ -556,6 +721,19 @@ public sealed class MainViewModel : ObservableObject
     public bool AttachSystemLog { get => _attachSystemLog; set => SetProperty(ref _attachSystemLog, value); }
     public string ReplyBody { get => _replyBody; set => SetProperty(ref _replyBody, value); }
     public string TicketFeedback { get => _ticketFeedback; set => SetProperty(ref _ticketFeedback, value); }
+    public bool TicketFeedbackIsError { get => _ticketFeedbackIsError; set => SetProperty(ref _ticketFeedbackIsError, value); }
+    private void SyncSelectedTicketHighlight()
+    {
+        var activeId = !IsNewTicketMode ? SelectedTicket?.Id : null;
+        foreach (var t in Tickets) t.IsSelected = activeId.HasValue && t.Id == activeId.Value;
+    }
+    private void OpenNewTicketMode()
+    {
+        TicketFeedback = "";
+        TicketFeedbackIsError = false;
+        IsNewTicketMode = true;
+        SyncSelectedTicketHighlight();
+    }
 
     // Settings properties
     public string SettingServerUrl { get => _settingServerUrl; set => SetProperty(ref _settingServerUrl, value); }
@@ -1063,19 +1241,47 @@ public sealed class MainViewModel : ObservableObject
     private async Task LoadTicketsAsync()
     {
         if (_session == null) return;
+        IsTicketsLoading = true;
         try
         {
             var list = await _api.GetMyTicketsAsync();
             Tickets.Clear();
-            foreach (var t in list) Tickets.Add(t);
+            foreach (var t in list) Tickets.Add(TicketSummaryVm.FromDto(t));
+            SyncSelectedTicketHighlight();
         }
-        catch (Exception ex) { TicketFeedback = CleanNetworkError(ex.Message); }
+        catch (Exception ex)
+        {
+            TicketFeedbackIsError = true;
+            TicketFeedback = CleanNetworkError(ex.Message);
+        }
+        finally
+        {
+            IsTicketsLoading = false;
+        }
     }
 
     private async Task OpenTicketAsync(long id)
     {
-        try { SelectedTicket = await _api.GetTicketDetailAsync(id); }
-        catch (Exception ex) { TicketFeedback = CleanNetworkError(ex.Message); }
+        TicketFeedback = "";
+        TicketFeedbackIsError = false;
+        IsNewTicketMode = false;
+        IsTicketDetailLoading = true;
+        foreach (var t in Tickets) t.IsSelected = t.Id == id;
+        try
+        {
+            var dto = await _api.GetTicketDetailAsync(id);
+            SelectedTicket = dto != null ? TicketDetailVm.FromDto(dto) : null;
+        }
+        catch (Exception ex)
+        {
+            TicketFeedbackIsError = true;
+            TicketFeedback = CleanNetworkError(ex.Message);
+        }
+        finally
+        {
+            IsTicketDetailLoading = false;
+            ScrollChatToBottomRequested?.Invoke();
+        }
     }
 
     private void PickAttachment()
@@ -1087,30 +1293,63 @@ public sealed class MainViewModel : ObservableObject
     private async Task SubmitTicketAsync()
     {
         TicketFeedback = "";
+        TicketFeedbackIsError = false;
         if (_session == null) { IsAuthOverlayOpen = true; return; }
         if (NewTicketTitle.Trim().Length < 3 || NewTicketBody.Trim().Length < 5)
         {
+            TicketFeedbackIsError = true;
             TicketFeedback = "لطفاً عنوان و متن کامل تیکت را وارد کنید.";
             return;
         }
-        string? sysInfo = AttachSystemLog
-            ? _hwService.BuildDiagnosticReport(Hardware, Settings.GameInstallDir, InstalledVersionText, LauncherUpdater.CurrentVersion)
-            : null;
-        var res = await _api.CreateTicketAsync(NewTicketTitle.Trim(), NewTicketCategory, NewTicketBody.Trim(), sysInfo, NewTicketAttachment);
-        if (!res.Ok) { TicketFeedback = CleanNetworkError(res.Error ?? "خطا در ثبت تیکت."); return; }
-        TicketFeedback = $"تیکت #{res.Id} با موفقیت ثبت شد.";
-        NewTicketTitle = ""; NewTicketBody = ""; NewTicketAttachment = "";
-        await LoadTicketsAsync();
-        await OpenTicketAsync(res.Id);
+        IsTicketSending = true;
+        try
+        {
+            string? sysInfo = AttachSystemLog
+                ? _hwService.BuildDiagnosticReport(Hardware, Settings.GameInstallDir, InstalledVersionText, LauncherUpdater.CurrentVersion)
+                : null;
+            var res = await _api.CreateTicketAsync(NewTicketTitle.Trim(), NewTicketCategory, NewTicketBody.Trim(), sysInfo, NewTicketAttachment);
+            if (!res.Ok)
+            {
+                TicketFeedbackIsError = true;
+                TicketFeedback = CleanNetworkError(res.Error ?? "خطا در ثبت تیکت.");
+                return;
+            }
+            TicketFeedbackIsError = false;
+            TicketFeedback = $"تیکت #{res.Id} با موفقیت ثبت شد.";
+            NewTicketTitle = ""; NewTicketBody = ""; NewTicketAttachment = "";
+            await LoadTicketsAsync();
+            await OpenTicketAsync(res.Id);
+        }
+        finally
+        {
+            IsTicketSending = false;
+        }
     }
 
     private async Task SendReplyAsync()
     {
         if (SelectedTicket == null || string.IsNullOrWhiteSpace(ReplyBody)) return;
-        var res = await _api.ReplyTicketAsync(SelectedTicket.Id, ReplyBody.Trim(), null);
-        if (!res.Ok) { TicketFeedback = CleanNetworkError(res.Error ?? "خطا در ارسال پاسخ."); return; }
-        ReplyBody = "";
-        await OpenTicketAsync(SelectedTicket.Id);
+        IsTicketSending = true;
+        TicketFeedback = "";
+        TicketFeedbackIsError = false;
+        try
+        {
+            var res = await _api.ReplyTicketAsync(SelectedTicket.Id, ReplyBody.Trim(), null);
+            if (!res.Ok)
+            {
+                TicketFeedbackIsError = true;
+                TicketFeedback = CleanNetworkError(res.Error ?? "خطا در ارسال پاسخ.");
+                return;
+            }
+            ReplyBody = "";
+            var ticketId = SelectedTicket.Id;
+            await OpenTicketAsync(ticketId);
+            await LoadTicketsAsync();
+        }
+        finally
+        {
+            IsTicketSending = false;
+        }
     }
 
     // --- Settings ---

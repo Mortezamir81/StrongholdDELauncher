@@ -80,4 +80,6 @@ public sealed class AsyncRelayCommand : ICommand
             CommandManager.InvalidateRequerySuggested();
         }
     }
+
+    public void RaiseCanExecuteChanged() => CommandManager.InvalidateRequerySuggested();
 }

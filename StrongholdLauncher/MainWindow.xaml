@@ -254,43 +254,63 @@
                         <TabItem>
                             <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="26,20,26,26">
                                 <StackPanel>
-                                    <!-- Cinematic Hero Banner -->
-                                    <Border Height="325" CornerRadius="16" BorderBrush="#26354D" BorderThickness="1" ClipToBounds="True" Margin="0,0,0,20">
-                                        <Grid>
-                                            <Image Source="{Binding HeroImagePath}" Stretch="UniformToFill" />
-                                            <!-- Cool Slate-Sapphire Vignette Scrim -->
-                                            <Rectangle>
-                                                <Rectangle.Fill>
-                                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                                        <GradientStop Color="#44090D16" Offset="0" />
-                                                        <GradientStop Color="#990B111D" Offset="0.58" />
-                                                        <GradientStop Color="#FA0A0E16" Offset="1" />
-                                                    </LinearGradientBrush>
-                                                </Rectangle.Fill>
-                                            </Rectangle>
-                                            <Rectangle>
-                                                <Rectangle.Fill>
-                                                    <LinearGradientBrush StartPoint="1,0" EndPoint="0,0">
-                                                        <GradientStop Color="#B80A0E16" Offset="0" />
-                                                        <GradientStop Color="#330A0E16" Offset="0.6" />
-                                                        <GradientStop Color="#000A0E16" Offset="1" />
-                                                    </LinearGradientBrush>
-                                                </Rectangle.Fill>
-                                            </Rectangle>
-                                            <StackPanel VerticalAlignment="Bottom" Margin="30,0,30,28">
-                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                                                    <Border Background="#CC172554" BorderBrush="#3B82F6" BorderThickness="1" CornerRadius="7" Padding="11,4">
-                                                        <TextBlock Text="{Binding InstalledVersionText, StringFormat='نصب‌شده: {0}'}" FontSize="11.5" FontWeight="Medium" Foreground="#BAE6FD" />
-                                                    </Border>
-                                                    <Border Background="#CC0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="7" Padding="11,4" Margin="10,0,0,0">
-                                                        <TextBlock Text="{Binding LatestVersionText, StringFormat='آخرین نسخه: {0}'}" FontSize="11.5" Foreground="#CBD5E1" />
-                                                    </Border>
+                                    <!-- Cinematic Hero Banner (ImageBrush + CornerRadius = pixel-exact rounded corners, zero square bleed!) -->
+                                    <Grid Height="325" Margin="0,0,0,20" SnapsToDevicePixels="True" UseLayoutRounding="True">
+                                        <!-- Soft outer shadow kept on sibling so text stays razor-sharp -->
+                                        <Border CornerRadius="16" Background="#0A0E16">
+                                            <Border.Effect>
+                                                <DropShadowEffect Color="#000000" BlurRadius="26" ShadowDepth="8" Direction="270" Opacity="0.48" />
+                                            </Border.Effect>
+                                        </Border>
+                                        <Border CornerRadius="16">
+                                            <Border.Background>
+                                                <ImageBrush ImageSource="{Binding HeroImagePath}" Stretch="UniformToFill" AlignmentX="Center" AlignmentY="Center" />
+                                            </Border.Background>
+                                            <Grid>
+                                                <!-- Cool Slate-Sapphire Vignette Scrims (Border with CornerRadius clips seamlessly) -->
+                                                <Border CornerRadius="16">
+                                                    <Border.Background>
+                                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                            <GradientStop Color="#38090D16" Offset="0" />
+                                                            <GradientStop Color="#880B111D" Offset="0.56" />
+                                                            <GradientStop Color="#F60A0E16" Offset="1" />
+                                                        </LinearGradientBrush>
+                                                    </Border.Background>
+                                                </Border>
+                                                <Border CornerRadius="16">
+                                                    <Border.Background>
+                                                        <LinearGradientBrush StartPoint="1,0" EndPoint="0,0">
+                                                            <GradientStop Color="#B80A0E16" Offset="0" />
+                                                            <GradientStop Color="#300A0E16" Offset="0.6" />
+                                                            <GradientStop Color="#000A0E16" Offset="1" />
+                                                        </LinearGradientBrush>
+                                                    </Border.Background>
+                                                </Border>
+                                                <StackPanel VerticalAlignment="Bottom" Margin="30,0,30,28">
+                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                                        <Border Background="#CC172554" BorderBrush="#3B82F6" BorderThickness="1" CornerRadius="7" Padding="11,4">
+                                                            <TextBlock Text="{Binding InstalledVersionText, StringFormat='نصب‌شده: {0}'}" FontSize="11.5" FontWeight="Medium" Foreground="#BAE6FD" />
+                                                        </Border>
+                                                        <Border Background="#CC0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="7" Padding="11,4" Margin="10,0,0,0">
+                                                            <TextBlock Text="{Binding LatestVersionText, StringFormat='آخرین نسخه: {0}'}" FontSize="11.5" Foreground="#CBD5E1" />
+                                                        </Border>
+                                                    </StackPanel>
+                                                    <TextBlock Text="{Binding GameTitle}" FontSize="31" FontWeight="Bold" Foreground="#F8FAFC" FlowDirection="LeftToRight" HorizontalAlignment="Left" />
+                                                    <TextBlock Text="{Binding GameSubtitle}" FontSize="14.5" Foreground="#CBD5E1" Margin="0,6,0,0" />
                                                 </StackPanel>
-                                                <TextBlock Text="{Binding GameTitle}" FontSize="31" FontWeight="Bold" Foreground="#F8FAFC" FlowDirection="LeftToRight" HorizontalAlignment="Left" />
-                                                <TextBlock Text="{Binding GameSubtitle}" FontSize="14.5" Foreground="#CBD5E1" Margin="0,6,0,0" />
-                                            </StackPanel>
-                                        </Grid>
-                                    </Border>
+                                            </Grid>
+                                        </Border>
+                                        <!-- Subtle glass rim overlay for crisp seamless edges -->
+                                        <Border CornerRadius="16" BorderThickness="1" IsHitTestVisible="False">
+                                            <Border.BorderBrush>
+                                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                    <GradientStop Color="#28FFFFFF" Offset="0" />
+                                                    <GradientStop Color="#1693C5FD" Offset="0.45" />
+                                                    <GradientStop Color="#1F334155" Offset="1" />
+                                                </LinearGradientBrush>
+                                            </Border.BorderBrush>
+                                        </Border>
+                                    </Grid>
 
                                     <!-- Clean Spaced Action & Progress Card -->
                                     <Border Style="{StaticResource SlateCard}" Margin="0,0,0,20" Padding="22">
@@ -694,43 +714,176 @@
                             </ScrollViewer>
                         </TabItem>
 
-                        <!-- TAB 4: TICKETS -->
+                        <!-- TAB 4: TICKETS (Loader + Persian Status Badges + Right/Left Chat Bubbles + Local Shamsi Dates) -->
                         <TabItem>
-                            <Grid Margin="24,20">
+                            <TabItem.Resources>
+                                <Style x:Key="TicketStatusBadgeBorder" TargetType="Border">
+                                    <Setter Property="CornerRadius" Value="7" />
+                                    <Setter Property="Padding" Value="8,2.5" />
+                                    <Setter Property="BorderThickness" Value="1" />
+                                    <Setter Property="Background" Value="#122645" />
+                                    <Setter Property="BorderBrush" Value="#2B5EA8" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Status}" Value="answered">
+                                            <Setter Property="Background" Value="#0C291E" />
+                                            <Setter Property="BorderBrush" Value="#1D7A52" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Status}" Value="in_progress">
+                                            <Setter Property="Background" Value="#2B200B" />
+                                            <Setter Property="BorderBrush" Value="#9A6312" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Status}" Value="closed">
+                                            <Setter Property="Background" Value="#18202D" />
+                                            <Setter Property="BorderBrush" Value="#334155" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                                <Style x:Key="TicketStatusBadgeText" TargetType="TextBlock">
+                                    <Setter Property="FontSize" Value="10.5" />
+                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                    <Setter Property="Foreground" Value="#60A5FA" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Status}" Value="answered">
+                                            <Setter Property="Foreground" Value="#4ADE80" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Status}" Value="in_progress">
+                                            <Setter Property="Foreground" Value="#FBBF24" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Status}" Value="closed">
+                                            <Setter Property="Foreground" Value="#94A3B8" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TabItem.Resources>
+
+                            <Grid Margin="22,18">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="320" />
+                                    <ColumnDefinition Width="336" />
                                     <ColumnDefinition Width="16" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
 
+                                <!-- RIGHT PANE (RTL Col 0): Ticket List + Loader -->
                                 <Border Grid.Column="0" Style="{StaticResource SlateCard}" Padding="16">
                                     <DockPanel>
                                         <Grid DockPanel.Dock="Top" Margin="0,0,0,14">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="8" />
+                                                <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="تیکت‌های من" FontSize="16" FontWeight="Bold" VerticalAlignment="Center" />
-                                            <Button Grid.Column="1" Content="↻" Style="{StaticResource SecondaryButton}" Height="34" Width="34" Padding="0" Command="{Binding LoadTicketsCommand}" />
+                                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="تیکت‌های من" FontSize="16" FontWeight="Bold" VerticalAlignment="Center" />
+                                                <Border Background="#162338" BorderBrush="#263957" BorderThickness="1" CornerRadius="8" Padding="7,1.5" Margin="8,0,0,0" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding TicketsCountText}" FontSize="10.5" FontWeight="Bold" Foreground="#93C5FD" FlowDirection="LeftToRight" />
+                                                </Border>
+                                            </StackPanel>
+                                            <Button Grid.Column="1" Content="+ جدید" Style="{StaticResource PrimaryButton}" Height="34" Padding="13,0" FontSize="12"
+                                                    ToolTip="ثبت تیکت جدید" Command="{Binding NewTicketModeCommand}" />
+                                            <Button Grid.Column="3" Content="↻" Style="{StaticResource SecondaryButton}" Height="34" Width="34" Padding="0" FontSize="15"
+                                                    ToolTip="دریافت مجدد تیکت‌ها" Command="{Binding LoadTicketsCommand}" />
                                         </Grid>
+
                                         <Grid>
-                                            <TextBlock Text="هنوز تیکتی ثبت نشده است." FontSize="12.5" Foreground="{StaticResource TextDimBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                       Visibility="{Binding NoTickets, Converter={StaticResource BoolToVis}}" />
-                                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                            <!-- Loading State (Skeleton Cards + Spinner) -->
+                                            <Grid Visibility="{Binding IsTicketsLoading, Converter={StaticResource BoolToVis}}">
+                                                <StackPanel Opacity="0.82">
+                                                    <Border Background="#0E1420" BorderBrush="#1D283A" BorderThickness="1" CornerRadius="10" Padding="13" Margin="0,0,0,10">
+                                                        <StackPanel>
+                                                            <Grid Margin="0,0,0,10">
+                                                                <Border Width="135" Height="11" CornerRadius="5" Background="#1D2A3F" HorizontalAlignment="Left" />
+                                                                <Border Width="68" Height="16" CornerRadius="6" Background="#172438" HorizontalAlignment="Right" />
+                                                            </Grid>
+                                                            <Grid>
+                                                                <Border Width="64" Height="9" CornerRadius="4" Background="#162030" HorizontalAlignment="Left" />
+                                                                <Border Width="88" Height="9" CornerRadius="4" Background="#162030" HorizontalAlignment="Right" />
+                                                            </Grid>
+                                                        </StackPanel>
+                                                    </Border>
+                                                    <Border Background="#0E1420" BorderBrush="#1D283A" BorderThickness="1" CornerRadius="10" Padding="13" Margin="0,0,0,10" Opacity="0.72">
+                                                        <StackPanel>
+                                                            <Grid Margin="0,0,0,10">
+                                                                <Border Width="110" Height="11" CornerRadius="5" Background="#1D2A3F" HorizontalAlignment="Left" />
+                                                                <Border Width="54" Height="16" CornerRadius="6" Background="#172438" HorizontalAlignment="Right" />
+                                                            </Grid>
+                                                            <Grid>
+                                                                <Border Width="76" Height="9" CornerRadius="4" Background="#162030" HorizontalAlignment="Left" />
+                                                                <Border Width="80" Height="9" CornerRadius="4" Background="#162030" HorizontalAlignment="Right" />
+                                                            </Grid>
+                                                        </StackPanel>
+                                                    </Border>
+                                                    <Border Background="#0E1420" BorderBrush="#1D283A" BorderThickness="1" CornerRadius="10" Padding="13" Opacity="0.45">
+                                                        <StackPanel>
+                                                            <Grid Margin="0,0,0,10">
+                                                                <Border Width="150" Height="11" CornerRadius="5" Background="#1D2A3F" HorizontalAlignment="Left" />
+                                                                <Border Width="60" Height="16" CornerRadius="6" Background="#172438" HorizontalAlignment="Right" />
+                                                            </Grid>
+                                                            <Border Width="70" Height="9" CornerRadius="4" Background="#162030" HorizontalAlignment="Left" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </StackPanel>
+                                                <Border Background="#CC0D131E" CornerRadius="12" Padding="18,14" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                        BorderBrush="#263B59" BorderThickness="1">
+                                                    <StackPanel>
+                                                        <controls:LoadingSpinner SpinnerSize="30" />
+                                                        <TextBlock Text="در حال دریافت تیکت‌ها..." FontSize="12" Foreground="#CBD5E1" HorizontalAlignment="Center" Margin="0,10,0,0" />
+                                                    </StackPanel>
+                                                </Border>
+                                            </Grid>
+
+                                            <!-- Empty State -->
+                                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                        Visibility="{Binding ShowEmptyTickets, Converter={StaticResource BoolToVis}}">
+                                                <Border Width="48" Height="48" CornerRadius="14" Background="#111A29" BorderBrush="#23334D" BorderThickness="1" HorizontalAlignment="Center" Margin="0,0,0,12">
+                                                    <TextBlock Text="🎫" FontSize="20" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.7" />
+                                                </Border>
+                                                <TextBlock Text="هنوز تیکتی ثبت نشده است." FontSize="13" FontWeight="SemiBold" Foreground="#CBD5E1" HorizontalAlignment="Center" />
+                                                <TextBlock Text="با دکمه «+ جدید» اولین درخواست را بفرستید." FontSize="11.5" Foreground="{StaticResource TextDimBrush}" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                                            </StackPanel>
+
+                                            <!-- Loaded Ticket Cards -->
+                                            <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                                          Visibility="{Binding ShowTicketListContent, Converter={StaticResource BoolToVis}}">
                                                 <ItemsControl ItemsSource="{Binding Tickets}">
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate>
-                                                            <Button Style="{StaticResource CardItemButton}" Margin="0,0,0,8"
+                                                            <Button Style="{StaticResource CardItemButton}" Margin="0,0,0,9"
                                                                     Command="{Binding DataContext.SelectTicketCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                                     CommandParameter="{Binding}"
                                                                     HorizontalContentAlignment="Stretch">
-                                                                <Border Background="#0E131D" BorderBrush="#232E42" BorderThickness="1" CornerRadius="9" Padding="12">
+                                                                <Border CornerRadius="10" Padding="13,11" BorderThickness="1">
+                                                                    <Border.Style>
+                                                                        <Style TargetType="Border">
+                                                                            <Setter Property="Background" Value="#0E131D" />
+                                                                            <Setter Property="BorderBrush" Value="#212C40" />
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                                                    <Setter Property="Background" Value="#14233B" />
+                                                                                    <Setter Property="BorderBrush" Value="#3B82F6" />
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </Border.Style>
                                                                     <StackPanel>
                                                                         <Grid>
-                                                                            <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                                                            <TextBlock Text="{Binding Status}" FontSize="10.5" Foreground="#60A5FA" HorizontalAlignment="Right" FlowDirection="LeftToRight" />
+                                                                            <Grid.ColumnDefinitions>
+                                                                                <ColumnDefinition Width="*" />
+                                                                                <ColumnDefinition Width="Auto" />
+                                                                            </Grid.ColumnDefinitions>
+                                                                            <TextBlock Grid.Column="0" Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                                                            <Border Grid.Column="1" Style="{StaticResource TicketStatusBadgeBorder}" VerticalAlignment="Center">
+                                                                                <TextBlock Style="{StaticResource TicketStatusBadgeText}" Text="{Binding StatusLabel}" />
+                                                                            </Border>
                                                                         </Grid>
-                                                                        <TextBlock Text="{Binding Category}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,4,0,0" />
+                                                                        <Grid Margin="0,8,0,0">
+                                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                                <TextBlock Text="{Binding Category}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" />
+                                                                                <TextBlock Text="•" FontSize="10" Foreground="{StaticResource TextDimBrush}" Margin="6,0" />
+                                                                                <TextBlock Text="{Binding MessageCount, StringFormat='{}{0} پیام'}" FontSize="10.5" Foreground="{StaticResource TextDimBrush}" />
+                                                                            </StackPanel>
+                                                                            <TextBlock Text="{Binding UpdatedShamsi}" FontSize="10.5" Foreground="{StaticResource TextDimBrush}" HorizontalAlignment="Right" FlowDirection="LeftToRight" VerticalAlignment="Center" />
+                                                                        </Grid>
                                                                     </StackPanel>
                                                                 </Border>
                                                             </Button>
@@ -742,20 +895,192 @@
                                     </DockPanel>
                                 </Border>
 
-                                <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
-                                    <StackPanel>
-                                        <Border Style="{StaticResource SlateCard}" Margin="0,0,0,16">
+                                <!-- LEFT PANE (RTL Col 2): Full-Height Chat Thread OR Loader OR New Ticket Form -->
+                                <Grid Grid.Column="2">
+                                    <!-- A: Ticket Detail Loading State -->
+                                    <Border Style="{StaticResource SlateCard}"
+                                            Visibility="{Binding IsTicketDetailLoading, Converter={StaticResource BoolToVis}}">
+                                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <controls:LoadingSpinner SpinnerSize="38" />
+                                            <TextBlock Text="در حال بارگذاری گفتگو..." FontSize="13.5" Foreground="#CBD5E1" HorizontalAlignment="Center" Margin="0,14,0,0" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- B: Full-Height Beautiful Chat Thread -->
+                                    <Border Style="{StaticResource SlateCard}" Padding="0"
+                                            Visibility="{Binding ShowTicketChatPanel, Converter={StaticResource BoolToVis}}">
+                                        <Grid>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="*" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+
+                                            <!-- Chat Header -->
+                                            <Border Grid.Row="0" Background="#101723" BorderBrush="#212E44" BorderThickness="0,0,0,1" CornerRadius="12,12,0,0" Padding="20,14">
+                                                <Grid DataContext="{Binding SelectedTicket}">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <Border Background="#16253E" BorderBrush="#2A446E" BorderThickness="1" CornerRadius="6" Padding="7,1.5" Margin="0,0,9,0">
+                                                                <TextBlock Text="{Binding Id, StringFormat='#{0}'}" FontSize="11" FontWeight="Bold" Foreground="#93C5FD" FlowDirection="LeftToRight" />
+                                                            </Border>
+                                                            <TextBlock Text="{Binding Title}" FontSize="16" FontWeight="Bold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                        </StackPanel>
+                                                        <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
+                                                            <TextBlock Text="{Binding Category}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" />
+                                                            <TextBlock Text="•" FontSize="11" Foreground="{StaticResource TextDimBrush}" Margin="8,0" />
+                                                            <TextBlock Text="آخرین بروزرسانی: " FontSize="11.5" Foreground="{StaticResource TextDimBrush}" />
+                                                            <TextBlock Text="{Binding UpdatedShamsi}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" FlowDirection="LeftToRight" />
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                    <Border Grid.Column="1" Style="{StaticResource TicketStatusBadgeBorder}" Padding="11,4" VerticalAlignment="Center">
+                                                        <TextBlock Style="{StaticResource TicketStatusBadgeText}" FontSize="11.5" Text="{Binding StatusLabel}" />
+                                                    </Border>
+                                                </Grid>
+                                            </Border>
+
+                                            <!-- Scrollable Chat Messages (User RIGHT in RTL = HorizontalAlignment Left | Admin LEFT in RTL = HorizontalAlignment Right) -->
+                                            <ScrollViewer x:Name="ChatScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto" Background="#0B0F17" Padding="20,18">
+                                                <ItemsControl ItemsSource="{Binding SelectedTicket.Messages}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Grid Margin="0,0,0,14">
+                                                                <!-- USER BUBBLE (visual RIGHT) -->
+                                                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" MaxWidth="540"
+                                                                            Visibility="{Binding IsUser, Converter={StaticResource BoolToVis}}">
+                                                                    <Border Width="32" Height="32" CornerRadius="16" Background="#173059" BorderBrush="#3B82F6" BorderThickness="1" VerticalAlignment="Bottom" Margin="0,0,9,2">
+                                                                        <TextBlock Text="ش" FontSize="12.5" FontWeight="Bold" Foreground="#DBEAFE" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                    </Border>
+                                                                    <Border CornerRadius="14,14,14,4" BorderBrush="#2F5E9E" BorderThickness="1" Padding="14,10" MinWidth="170">
+                                                                        <Border.Background>
+                                                                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                                                <GradientStop Color="#1A3562" Offset="0" />
+                                                                                <GradientStop Color="#132749" Offset="1" />
+                                                                            </LinearGradientBrush>
+                                                                        </Border.Background>
+                                                                        <StackPanel>
+                                                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                                                                <TextBlock Text="شما" FontSize="11.5" FontWeight="Bold" Foreground="#93C5FD" />
+                                                                                <TextBlock Text="{Binding SenderName}" FontSize="10.5" Foreground="#7EA5DC" Margin="8,0,0,0" FlowDirection="LeftToRight" VerticalAlignment="Center" />
+                                                                            </StackPanel>
+                                                                            <TextBlock Text="{Binding Body}" FontSize="13" LineHeight="22" Foreground="#F8FAFC" TextWrapping="Wrap" />
+                                                                            <Border Background="#0F203D" BorderBrush="#2B5085" BorderThickness="1" CornerRadius="6" Padding="8,3" Margin="0,7,0,0" HorizontalAlignment="Left"
+                                                                                    Visibility="{Binding HasAttachment, Converter={StaticResource BoolToVis}}">
+                                                                                <TextBlock Text="{Binding AttachmentName, StringFormat='📎 {0}'}" FontSize="11" Foreground="#BAE6FD" FlowDirection="LeftToRight" />
+                                                                            </Border>
+                                                                            <TextBlock Text="{Binding CreatedShamsi}" FontSize="10" Foreground="#89B4EE" Opacity="0.82" Margin="0,6,0,0" HorizontalAlignment="Right" FlowDirection="LeftToRight" />
+                                                                        </StackPanel>
+                                                                    </Border>
+                                                                </StackPanel>
+
+                                                                <!-- ADMIN SUPPORT BUBBLE (visual LEFT) -->
+                                                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" MaxWidth="540"
+                                                                            Visibility="{Binding IsAdmin, Converter={StaticResource BoolToVis}}">
+                                                                    <Border CornerRadius="14,14,4,14" BorderBrush="#1E5C49" BorderThickness="1" Padding="14,10" MinWidth="170">
+                                                                        <Border.Background>
+                                                                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                                                <GradientStop Color="#122721" Offset="0" />
+                                                                                <GradientStop Color="#0D1C18" Offset="1" />
+                                                                            </LinearGradientBrush>
+                                                                        </Border.Background>
+                                                                        <StackPanel>
+                                                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                                                                <Border Background="#0D3326" BorderBrush="#1D7A52" BorderThickness="1" CornerRadius="5" Padding="6,1" Margin="0,0,6,0">
+                                                                                    <TextBlock Text="پشتیبانی" FontSize="10" FontWeight="Bold" Foreground="#4ADE80" />
+                                                                                </Border>
+                                                                                <TextBlock Text="{Binding SenderName}" FontSize="10.5" Foreground="#6CA38F" FlowDirection="LeftToRight" VerticalAlignment="Center" />
+                                                                            </StackPanel>
+                                                                            <TextBlock Text="{Binding Body}" FontSize="13" LineHeight="22" Foreground="#E2E8F0" TextWrapping="Wrap" />
+                                                                            <Border Background="#0B1E19" BorderBrush="#1D5443" BorderThickness="1" CornerRadius="6" Padding="8,3" Margin="0,7,0,0" HorizontalAlignment="Left"
+                                                                                    Visibility="{Binding HasAttachment, Converter={StaticResource BoolToVis}}">
+                                                                                <TextBlock Text="{Binding AttachmentName, StringFormat='📎 {0}'}" FontSize="11" Foreground="#86EFAC" FlowDirection="LeftToRight" />
+                                                                            </Border>
+                                                                            <TextBlock Text="{Binding CreatedShamsi}" FontSize="10" Foreground="#7CA395" Opacity="0.85" Margin="0,6,0,0" HorizontalAlignment="Right" FlowDirection="LeftToRight" />
+                                                                        </StackPanel>
+                                                                    </Border>
+                                                                    <Border Width="32" Height="32" CornerRadius="16" Background="#0F2D24" BorderBrush="#22C55E" BorderThickness="1" VerticalAlignment="Bottom" Margin="9,0,0,2">
+                                                                        <TextBlock Text="🛡" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                    </Border>
+                                                                </StackPanel>
+                                                            </Grid>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </ScrollViewer>
+
+                                            <!-- Reply Composer -->
+                                            <Border Grid.Row="2" Background="#101723" BorderBrush="#212E44" BorderThickness="0,1,0,0" CornerRadius="0,0,12,12" Padding="16,12">
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding TicketFeedback}" FontSize="11.5" Margin="0,0,0,7" TextWrapping="Wrap">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="{StaticResource EmeraldBrush}" />
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding TicketFeedback}" Value="">
+                                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding TicketFeedbackIsError}" Value="True">
+                                                                        <Setter Property="Foreground" Value="#F87171" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="12" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Grid Grid.Column="0">
+                                                            <TextBox x:Name="ReplyTxtBox" Style="{StaticResource DarkTextBox}" Height="42" Padding="14,0"
+                                                                     Text="{Binding ReplyBody, UpdateSourceTrigger=PropertyChanged}"
+                                                                     PreviewKeyDown="OnReplyKeyDown" />
+                                                            <TextBlock Text="پاسخ خود را بنویسید... (Enter برای ارسال)" Foreground="{StaticResource TextDimBrush}" FontSize="12.5" IsHitTestVisible="False" VerticalAlignment="Center" Margin="14,0">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding Text, ElementName=ReplyTxtBox}" Value="">
+                                                                                <Setter Property="Visibility" Value="Visible" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
+                                                        </Grid>
+                                                        <Button Grid.Column="2" Style="{StaticResource PrimaryButton}" Height="42" Padding="20,0" FontSize="13" Content="ارسال پاسخ" Command="{Binding SendReplyCommand}" />
+                                                    </Grid>
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- C: New Ticket Form -->
+                                    <Border Style="{StaticResource SlateCard}" Padding="24"
+                                            Visibility="{Binding ShowNewTicketForm, Converter={StaticResource BoolToVis}}">
+                                        <ScrollViewer VerticalScrollBarVisibility="Auto">
                                             <StackPanel>
-                                                <TextBlock Text="ثبت تیکت جدید" FontSize="16" FontWeight="Bold" Margin="0,0,0,12" />
-                                                <Grid Margin="0,0,0,12">
+                                                <StackPanel Margin="0,0,0,18">
+                                                    <TextBlock Text="ثبت تیکت پشتیبانی جدید" FontSize="18" FontWeight="Bold" />
+                                                    <TextBlock Text="مشکل، باگ یا پیشنهاد خود را بنویسید؛ پس از ثبت، گفتگو به‌صورت چت ادامه پیدا می‌کند." FontSize="12.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,4,0,0" />
+                                                </StackPanel>
+
+                                                <TextBlock Text="عنوان و دسته‌بندی" FontSize="12" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,6" />
+                                                <Grid Margin="0,0,0,16">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="12" />
-                                                        <ColumnDefinition Width="185" />
+                                                        <ColumnDefinition Width="190" />
                                                     </Grid.ColumnDefinitions>
                                                     <Grid Grid.Column="0">
-                                                        <TextBox x:Name="TicketTitleBox" Style="{StaticResource DarkTextBox}" Text="{Binding NewTicketTitle, UpdateSourceTrigger=PropertyChanged}" />
-                                                        <TextBlock Text="عنوان تیکت (مثال: مشکل اجرا یا ترجمه)..." Foreground="{StaticResource TextDimBrush}" FontSize="12.5" IsHitTestVisible="False" VerticalAlignment="Center" Margin="14,0">
+                                                        <TextBox x:Name="TicketTitleBox" Style="{StaticResource DarkTextBox}" Height="42" Padding="14,0" Text="{Binding NewTicketTitle, UpdateSourceTrigger=PropertyChanged}" />
+                                                        <TextBlock Text="مثال: مشکل اجرا، کرش یا گزارش ترجمه..." Foreground="{StaticResource TextDimBrush}" FontSize="12.5" IsHitTestVisible="False" VerticalAlignment="Center" Margin="14,0">
                                                             <TextBlock.Style>
                                                                 <Style TargetType="TextBlock">
                                                                     <Setter Property="Visibility" Value="Collapsed" />
@@ -770,9 +1095,11 @@
                                                     </Grid>
                                                     <ComboBox Grid.Column="2" ItemsSource="{Binding TicketCategories}" SelectedItem="{Binding NewTicketCategory}" />
                                                 </Grid>
-                                                <Grid Margin="0,0,0,12">
-                                                    <TextBox x:Name="TicketBodyBox" Style="{StaticResource DarkTextBox}" Text="{Binding NewTicketBody, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" TextWrapping="Wrap" Height="92" VerticalContentAlignment="Top" />
-                                                    <TextBlock Text="توضیحات مشکل یا پیشنهاد خود را بنویسید..." Foreground="{StaticResource TextDimBrush}" FontSize="12.5" IsHitTestVisible="False" VerticalAlignment="Top" Margin="14,12">
+
+                                                <TextBlock Text="توضیحات کامل" FontSize="12" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,6" />
+                                                <Grid Margin="0,0,0,16">
+                                                    <TextBox x:Name="TicketBodyBox" Style="{StaticResource DarkTextBox}" Text="{Binding NewTicketBody, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" TextWrapping="Wrap" Height="165" VerticalContentAlignment="Top" Padding="14,12" />
+                                                    <TextBlock Text="توضیحات مشکل یا پیشنهاد خود را با جزئیات بنویسید..." Foreground="{StaticResource TextDimBrush}" FontSize="12.5" IsHitTestVisible="False" VerticalAlignment="Top" Margin="14,12">
                                                         <TextBlock.Style>
                                                             <Style TargetType="TextBlock">
                                                                 <Setter Property="Visibility" Value="Collapsed" />
@@ -785,72 +1112,60 @@
                                                         </TextBlock.Style>
                                                     </TextBlock>
                                                 </Grid>
-                                                <Grid Margin="0,0,0,10">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="14" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <CheckBox Grid.Column="0" Content="ارسال خودکار مشخصات سیستم و انتهای sh2perf.log" IsChecked="{Binding AttachSystemLog}" VerticalAlignment="Center" />
-                                                    <Button Grid.Column="2" Style="{StaticResource SecondaryButton}" Content="انتخاب تصویر (اختیاری)" Command="{Binding PickAttachmentCommand}" />
-                                                </Grid>
-                                                <TextBlock Text="{Binding NewTicketAttachment}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,10" TextTrimming="CharacterEllipsis" />
+
+                                                <Border Background="#0D131D" BorderBrush="#212C40" BorderThickness="1" CornerRadius="10" Padding="14,11" Margin="0,0,0,18">
+                                                    <StackPanel>
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="14" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <CheckBox Grid.Column="0" Content="ارسال خودکار مشخصات سیستم و انتهای sh2perf.log" IsChecked="{Binding AttachSystemLog}" VerticalAlignment="Center" />
+                                                            <Button Grid.Column="2" Style="{StaticResource SecondaryButton}" Height="36" Content="انتخاب تصویر (اختیاری)" Command="{Binding PickAttachmentCommand}" />
+                                                        </Grid>
+                                                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                                            <StackPanel.Style>
+                                                                <Style TargetType="StackPanel">
+                                                                    <Setter Property="Visibility" Value="Visible" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding NewTicketAttachment}" Value="">
+                                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </StackPanel.Style>
+                                                            <Border Background="#152338" BorderBrush="#2A446E" BorderThickness="1" CornerRadius="6" Padding="8,3">
+                                                                <TextBlock Text="{Binding NewTicketAttachment}" FontSize="11" Foreground="#93C5FD" MaxWidth="420" TextTrimming="CharacterEllipsis" FlowDirection="LeftToRight" />
+                                                            </Border>
+                                                            <Button Style="{StaticResource GhostButton}" Content="✕" Foreground="#F87171" Margin="6,0,0,0" Padding="6,2" ToolTip="حذف پیوست" Command="{Binding ClearAttachmentCommand}" />
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </Border>
+
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="0" Text="{Binding TicketFeedback}" VerticalAlignment="Center" Foreground="{StaticResource EmeraldBrush}" FontSize="12.5" />
-                                                    <Button Grid.Column="1" Style="{StaticResource PrimaryButton}" Height="40" Padding="24,0" FontSize="13" Content="ارسال تیکت" Command="{Binding SubmitTicketCommand}" />
+                                                    <TextBlock Grid.Column="0" Text="{Binding TicketFeedback}" VerticalAlignment="Center" FontSize="12.5" TextWrapping="Wrap" Margin="0,0,12,0">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="{StaticResource EmeraldBrush}" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding TicketFeedbackIsError}" Value="True">
+                                                                        <Setter Property="Foreground" Value="#F87171" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                    <Button Grid.Column="1" Style="{StaticResource PrimaryButton}" Height="42" Padding="26,0" FontSize="13.5" Content="ارسال تیکت" Command="{Binding SubmitTicketCommand}" />
                                                 </Grid>
                                             </StackPanel>
-                                        </Border>
-
-                                        <Border Style="{StaticResource SlateCard}">
-                                            <StackPanel>
-                                                <TextBlock Text="{Binding SelectedTicket.Title, FallbackValue='برای مشاهده گفتگو یک تیکت را از لیست انتخاب کنید.'}" FontSize="15" FontWeight="Bold" Margin="0,0,0,12" />
-                                                <ItemsControl ItemsSource="{Binding SelectedTicket.Messages}">
-                                                    <ItemsControl.ItemTemplate>
-                                                        <DataTemplate>
-                                                            <Border Background="#0E131D" BorderBrush="#232E42" BorderThickness="1" CornerRadius="9" Padding="12" Margin="0,0,0,10">
-                                                                <StackPanel>
-                                                                    <Grid>
-                                                                        <TextBlock Text="{Binding SenderName}" FontSize="12" FontWeight="SemiBold" Foreground="#60A5FA" />
-                                                                        <TextBlock Text="{Binding CreatedUtc}" FontSize="10.5" Foreground="{StaticResource TextDimBrush}" HorizontalAlignment="Right" FlowDirection="LeftToRight" />
-                                                                    </Grid>
-                                                                    <TextBlock Text="{Binding Body}" FontSize="13" TextWrapping="Wrap" Margin="0,6,0,0" />
-                                                                </StackPanel>
-                                                            </Border>
-                                                        </DataTemplate>
-                                                    </ItemsControl.ItemTemplate>
-                                                </ItemsControl>
-                                                <Grid Margin="0,10,0,0">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="12" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <Grid Grid.Column="0">
-                                                        <TextBox x:Name="ReplyTxtBox" Style="{StaticResource DarkTextBox}" Text="{Binding ReplyBody, UpdateSourceTrigger=PropertyChanged}" />
-                                                        <TextBlock Text="پاسخ خود را بنویسید..." Foreground="{StaticResource TextDimBrush}" FontSize="12.5" IsHitTestVisible="False" VerticalAlignment="Center" Margin="14,0">
-                                                            <TextBlock.Style>
-                                                                <Style TargetType="TextBlock">
-                                                                    <Setter Property="Visibility" Value="Collapsed" />
-                                                                    <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding Text, ElementName=ReplyTxtBox}" Value="">
-                                                                            <Setter Property="Visibility" Value="Visible" />
-                                                                        </DataTrigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </TextBlock.Style>
-                                                        </TextBlock>
-                                                    </Grid>
-                                                    <Button Grid.Column="2" Style="{StaticResource SecondaryButton}" Height="42" Content="ارسال پاسخ" Command="{Binding SendReplyCommand}" />
-                                                </Grid>
-                                            </StackPanel>
-                                        </Border>
-                                    </StackPanel>
-                                </ScrollViewer>
+                                        </ScrollViewer>
+                                    </Border>
+                                </Grid>
                             </Grid>
                         </TabItem>
 

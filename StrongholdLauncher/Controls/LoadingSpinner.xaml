@@ -1,0 +1,32 @@
+<UserControl x:Class="StrongholdLauncher.Controls.LoadingSpinner"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             IsHitTestVisible="False"
+             IsVisibleChanged="OnVisChanged">
+    <Viewbox Width="{Binding SpinnerSize, RelativeSource={RelativeSource AncestorType=UserControl}}"
+             Height="{Binding SpinnerSize, RelativeSource={RelativeSource AncestorType=UserControl}}"
+             HorizontalAlignment="Center" VerticalAlignment="Center">
+        <Grid Width="32" Height="32">
+            <!-- Subtle background track -->
+            <Ellipse Stroke="#1F2E47" StrokeThickness="2.8" />
+            <!-- Rotating sapphire arc -->
+            <Canvas RenderTransformOrigin="0.5,0.5">
+                <Canvas.RenderTransform>
+                    <RotateTransform x:Name="SpinTx" Angle="0" />
+                </Canvas.RenderTransform>
+                <Path Data="M 16,2 A 14,14 0 0 1 30,16"
+                      Stroke="#60A5FA" StrokeThickness="2.8"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      Stretch="None" />
+                <Path Data="M 16,2 A 14,14 0 0 1 30,16"
+                      Stroke="#38BDF8" StrokeThickness="2.8" Opacity="0.35"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      Stretch="None">
+                    <Path.RenderTransform>
+                        <RotateTransform Angle="180" CenterX="16" CenterY="16" />
+                    </Path.RenderTransform>
+                </Path>
+            </Canvas>
+        </Grid>
+    </Viewbox>
+</UserControl>

@@ -17,6 +17,8 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _vm = new MainViewModel(skipOnlineInit: App.PreviewOutputDir != null);
+        _vm.ScrollChatToBottomRequested += () =>
+            Dispatcher.InvokeAsync(() => ChatScrollViewer?.ScrollToEnd(), DispatcherPriority.Loaded);
         DataContext = _vm;
 
         if (App.PreviewOutputDir != null)
@@ -120,6 +122,48 @@ public partial class MainWindow : Window
         await Snap("about.png");
 
         _vm.SelectedTabIndex = 4;
+        _vm.Tickets.Clear();
+        _vm.IsTicketsLoading = true;
+        _vm.IsTicketDetailLoading = true;
+        await Snap("tickets_loading.png");
+
+        _vm.IsTicketsLoading = false;
+        _vm.IsTicketDetailLoading = false;
+        _vm.Tickets.Add(StrongholdLauncher.ViewModels.TicketSummaryVm.FromDto(new StrongholdLauncher.Core.Models.TicketSummaryDto
+        {
+            Id = 12, Title = "تیکت تستی", Category = "پیشنهاد", Status = "answered",
+            CreatedUtc = "2026-12-22T05:38:44.2017023Z", UpdatedUtc = "2026-12-22T05:39:10.2427778Z", MessageCount = 3
+        }));
+        _vm.Tickets.Add(StrongholdLauncher.ViewModels.TicketSummaryVm.FromDto(new StrongholdLauncher.Core.Models.TicketSummaryDto
+        {
+            Id = 11, Title = "مشکل صدا در مرحله ۳ کمپین", Category = "باگ / کرش", Status = "in_progress",
+            CreatedUtc = "2026-12-21T16:12:00Z", UpdatedUtc = "2026-12-21T19:45:00Z", MessageCount = 2
+        }));
+        _vm.Tickets.Add(StrongholdLauncher.ViewModels.TicketSummaryVm.FromDto(new StrongholdLauncher.Core.Models.TicketSummaryDto
+        {
+            Id = 10, Title = "سوال درباره مالتی‌پلیر LAN", Category = "مالتی‌پلیر", Status = "open",
+            CreatedUtc = "2026-12-20T11:20:00Z", UpdatedUtc = "2026-12-20T11:20:00Z", MessageCount = 1
+        }));
+        _vm.Tickets.Add(StrongholdLauncher.ViewModels.TicketSummaryVm.FromDto(new StrongholdLauncher.Core.Models.TicketSummaryDto
+        {
+            Id = 9, Title = "پیشنهاد برای فونت منو", Category = "ترجمه فارسی", Status = "closed",
+            CreatedUtc = "2026-12-18T08:00:00Z", UpdatedUtc = "2026-12-19T14:30:00Z", MessageCount = 4
+        }));
+        _vm.IsNewTicketMode = true;
+        await Snap("tickets_new.png");
+
+        _vm.IsNewTicketMode = false;
+        _vm.SelectedTicket = StrongholdLauncher.ViewModels.TicketDetailVm.FromDto(new StrongholdLauncher.Core.Models.TicketDetailDto
+        {
+            Id = 12, Title = "تیکت تستی", Category = "پیشنهاد", Status = "answered",
+            CreatedUtc = "2026-12-22T05:38:44.2017023Z", UpdatedUtc = "2026-12-22T05:39:10.2427778Z",
+            Messages =
+            [
+                new() { Id = 1, SenderRole = "user", SenderName = "morteza.m", Body = "سلام، توضیحات تستی درباره بهبود رابط کاربری و تجربه چت داخل لانچر.", CreatedUtc = "2026-12-22T05:38:44.2017023Z" },
+                new() { Id = 2, SenderRole = "admin", SenderName = "adminUser", Body = "سلام! حتما بررسی خواهد شد و در آپدیت بعدی لانچر اعمال می‌کنیم.", CreatedUtc = "2026-12-22T05:39:10.2427778Z" },
+                new() { Id = 3, SenderRole = "user", SenderName = "morteza.m", Body = "ممنون از پیگیری سریع شما.", CreatedUtc = "2026-12-22T05:45:00Z", AttachmentName = "screenshot_hud.png" }
+            ]
+        });
         await Snap("tickets.png");
 
         _vm.SelectedTabIndex = 5;
@@ -219,6 +263,16 @@ public partial class MainWindow : Window
     private void OnCloseAvThenRepair(object sender, RoutedEventArgs e)
     {
         _vm.IsAvAlertOpen = false;
+    }
+
+    private void OnReplyKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
+        {
+            e.Handled = true;
+            if (_vm.SendReplyCommand.CanExecute(null))
+                _vm.SendReplyCommand.Execute(null);
+        }
     }
 
     // --- Lightbox Zoom & Pan (1x..4x) ---
