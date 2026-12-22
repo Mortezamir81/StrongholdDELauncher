@@ -1,0 +1,1155 @@
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.IO;
+using System.Text.RegularExpressions;
+using System.Windows;
+using Microsoft.Win32;
+using StrongholdLauncher.Core.Models;
+using StrongholdLauncher.Services;
+
+namespace StrongholdLauncher.ViewModels;
+
+public sealed class GalleryVm : ObservableObject
+{
+    private bool _isSelected;
+    public string Title { get; init; } = "";
+    public string Caption { get; init; } = "";
+    public string Category { get; init; } = "";
+    public string ImageUrl { get; init; } = "";
+    public string ThumbUrl { get; init; } = "";
+    public bool IsSelected { get => _isSelected; set => SetProperty(ref _isSelected, value); }
+}
+
+public sealed class CompareVm : ObservableObject
+{
+    private bool _isSelected;
+    public string Title { get; init; } = "";
+    public string Category { get; init; } = "";
+    public string Description { get; init; } = "";
+    public string BeforeUrl { get; init; } = "";
+    public string AfterUrl { get; init; } = "";
+    public string BeforeLabel { get; init; } = "نسخه اصلی";
+    public string AfterLabel { get; init; } = "بازسازی‌شده";
+    public bool IsSelected { get => _isSelected; set => SetProperty(ref _isSelected, value); }
+}
+
+public sealed class MainViewModel : ObservableObject
+{
+    private const string GameId = "strongholdlegends";
+    private const string DefaultHeroPackUri = "pack://application:,,,/Resources/hero_bg.jpg";
+    private const long LocalUiCacheEstimateBytes = 6_900_000_000L; // ~6.4 GB uicache + small shader headroom
+    private const long DefaultRawEstimateBytes = 4_720_000_000L;   // ~4.4 GB raw game files
+    private const long DefaultCompressedEstimateBytes = 3_100_000_000L;
+    private const long SafetyHeadroomBytes = 500_000_000L;
+
+    private readonly LocalSettingsStore _settingsStore = new();
+    private readonly SessionStore _sessionStore = new();
+    private readonly HardwareService _hwService = new();
+    private readonly GameConfigService _gameCfgService = new();
+    private readonly CacheService _cacheService = new();
+    private readonly ApiClient _api;
+    private readonly DownloadEngine _downloader;
+    private readonly LauncherUpdater _launcherUpdater;
+
+    private CancellationTokenSource? _downloadCts;
+    private GameManifest? _remoteManifest;
+    private StoredSession? _session;
+
+    // Navigation & overlays
+    private int _selectedTabIndex;
+    private bool _isAuthOverlayOpen;
+    private bool _isRegisterMode;
+    private bool _isServerOnline;
+    private string _statusMessage = "در حال بررسی وضعیت سرور و فایل‌های بازی...";
+    private string _bannerText = "";
+    private bool _hasLauncherUpdate;
+    private LauncherUpdateInfo? _pendingLauncherUpdate;
+
+    // Auth fields
+    private static readonly Regex UsernameRx = new(@"^[a-zA-Z0-9_.-]{3,32}$", RegexOptions.Compiled);
+    private static readonly Regex EmailRx = new(@"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$", RegexOptions.Compiled);
+    private static readonly Regex PhoneTailRx = new(@"^[0-9]{9}$", RegexOptions.Compiled);
+
+    private string _authUsername = "";
+    private string _authEmail = "";
+    private string _authPhoneTail = "";
+    private string _authPassword = "";
+    private string _authConfirmPassword = "";
+    private string _authError = "";
+    private string _loggedInUser = "کاربر مهمان";
+    private bool _isAuthenticated;
+    private bool _authTouched;
+
+#if DEBUG
+    public bool IsDevMode => true;
+#else
+    public bool IsDevMode => false;
+#endif
+
+    // Hardware
+    public HardwareProfile Hardware { get; }
+    public string PrimaryGpuName { get; }
+    public string PrimaryGpuVram { get; }
+    public string CpuDisplay { get; }
+    public string CpuTierBadge { get; }
+    public string PrereqBadgeText { get; }
+    public string PrereqDetailText { get; }
+    public bool PrereqsAllOk { get; }
+    public string LauncherVersionText => $"v{LauncherUpdater.CurrentVersion}";
+
+    // Game state & progress
+    private string _primaryActionLabel = "دانلود و نصب بازی";
+    private bool _isBusy;
+    private bool _isPaused;
+    private bool _hasResumableDownload;
+    private bool _isGameInstalled;
+    private bool _hasGameUpdate;
+    private double _progressPercent;
+    private string _progressSpeedText = "";
+    private string _progressEtaText = "";
+    private string _progressDetailText = "";
+    private string _heroImagePath = DefaultHeroPackUri;
+    private string _installedVersionText = "نصب نشده";
+    private string _latestVersionText = "نامشخص";
+
+    // Install Location & Disk Space Modal
+    private bool _isInstallModalOpen;
+    private string _installModalPath = "";
+    private bool _installModalBuildCache = true;
+    private string _installModalDriveLabel = "";
+    private string _installModalDownloadSize = "";
+    private string _installModalRequiredSpace = "";
+    private string _installModalFreeSpace = "";
+    private double _installModalSpacePercent;
+    private bool _installModalHasEnoughSpace = true;
+    private string _installModalMessage = "";
+
+    // AV Alert Modal
+    private bool _isAvAlertOpen;
+    private string _avAlertDetails = "";
+
+    // Content (About, Gallery, Compare, Changelog)
+    private string _gameTitle = "Stronghold Legends: Definitive Remaster";
+    private string _gameSubtitle = "نسخه بازسازی‌شده با فارسی‌سازی کامل، سایه‌های 4K و مالتی‌پلیر بهینه";
+    private string _gameDescription = "نسخه بازسازی‌شده Stronghold Legends با تکسچرهای باکیفیت، نورپردازی مدرن ACES v2، سایه‌های ۴۰۹۶، پشتیبانی کامل از زبان فارسی با فونت Vazirmatn، هوش مصنوعی ۵ سطحی و نت‌کد بهینه Direct-UDP.";
+    public ObservableCollection<FeatureItem> Features { get; } = [];
+    public ObservableCollection<string> MinRequirements { get; } = [];
+    public ObservableCollection<string> RecRequirements { get; } = [];
+    public ObservableCollection<ChangelogEntry> Changelog { get; } = [];
+    public ObservableCollection<GalleryVm> Gallery { get; } = [];
+    public ObservableCollection<CompareVm> Comparisons { get; } = [];
+
+    private CompareVm? _selectedComparison;
+    private bool _isCompareFullscreen;
+    private GalleryVm? _selectedGalleryItem;
+    private int _lightboxIndex = -1;
+    private bool _isLightboxOpen;
+    private GalleryVm? _lightboxItem;
+
+    // Tickets
+    public ObservableCollection<TicketSummaryDto> Tickets { get; } = [];
+    public string[] TicketCategories { get; } = ["باگ / کرش", "آپدیت و دانلود", "مالتی‌پلیر", "ترجمه فارسی", "پیشنهاد", "سایر"];
+    public bool NoTickets => Tickets.Count == 0;
+    private TicketDetailDto? _selectedTicket;
+    private string _newTicketTitle = "";
+    private string _newTicketCategory = "باگ / کرش";
+    private string _newTicketBody = "";
+    private string _newTicketAttachment = "";
+    private bool _attachSystemLog = true;
+    private string _replyBody = "";
+    private string _ticketFeedback = "";
+
+    // Settings bound to UI
+    public LauncherSettings Settings { get; }
+    private string _settingServerUrl;
+    private string _settingInstallDir;
+    private int _settingConcurrency;
+    private int _settingBandwidthMbps;
+    private int _settingCpuTierIndex;
+    private bool _settingAutoCache;
+    private bool _settingRequireSig;
+    private string _settingPublicKey;
+    private bool _settingPersianLang = true;
+    private bool _settingDxvkHud;
+    private string _settingDifficulty = "Normal";
+    private string _settingMpMode = "direct";
+    private string _settingPeerIp = "";
+    private int _settingPort = 27055;
+    private string _settingsSavedToast = "";
+    public string[] Difficulties { get; } = ["Easy", "Normal", "Hard", "Brutal", "Nightmare"];
+    public string[] MpModes { get; } = ["direct", "steam_boost", "off"];
+
+    // Commands
+    public AsyncRelayCommand PrimaryActionCommand { get; }
+    public RelayCommand PauseDownloadCommand { get; }
+    public AsyncRelayCommand VerifyRepairCommand { get; }
+    public AsyncRelayCommand RebuildCachesCommand { get; }
+    public AsyncRelayCommand ApplyLauncherUpdateCommand { get; }
+    public RelayCommand DismissAvAlertCommand { get; }
+    public AsyncRelayCommand RefreshCommand { get; }
+    public RelayCommand BrowseInstallDirCommand { get; }
+    public RelayCommand SaveSettingsCommand { get; }
+    public RelayCommand ToggleAuthModeCommand { get; }
+    public RelayCommand SkipAuthOfflineCommand { get; }
+    public RelayCommand OpenAuthCommand { get; }
+    public AsyncRelayCommand LogoutCommand { get; }
+    public RelayCommand OpenLightboxCommand { get; }
+    public RelayCommand CloseLightboxCommand { get; }
+    public RelayCommand LightboxPrevCommand { get; }
+    public RelayCommand LightboxNextCommand { get; }
+    public RelayCommand SelectGalleryCommand { get; }
+    public RelayCommand PrevGalleryCommand { get; }
+    public RelayCommand NextGalleryCommand { get; }
+    public RelayCommand SelectComparisonCommand { get; }
+    public RelayCommand PrevComparisonCommand { get; }
+    public RelayCommand NextComparisonCommand { get; }
+    public RelayCommand OpenCompareFullscreenCommand { get; }
+    public RelayCommand CloseCompareFullscreenCommand { get; }
+    public AsyncRelayCommand LoadTicketsCommand { get; }
+    public AsyncRelayCommand SubmitTicketCommand { get; }
+    public AsyncRelayCommand SendReplyCommand { get; }
+    public RelayCommand PickAttachmentCommand { get; }
+    public AsyncRelayCommand SelectTicketCommand { get; }
+
+    // Install Modal commands
+    public RelayCommand BrowseInstallModalDirCommand { get; }
+    public RelayCommand CancelInstallModalCommand { get; }
+    public AsyncRelayCommand ConfirmInstallModalCommand { get; }
+
+    public MainViewModel(bool skipOnlineInit = false)
+    {
+        Settings = _settingsStore.Load();
+        _session = _sessionStore.Load();
+        _isAuthenticated = _session != null;
+        if (_session != null) _loggedInUser = _session.Username;
+        _isAuthOverlayOpen = !skipOnlineInit && _session == null;
+
+        _api = new ApiClient(Settings, _session?.Token);
+        _downloader = new DownloadEngine(_api);
+        _launcherUpdater = new LauncherUpdater(_api);
+
+        Hardware = _hwService.Detect();
+        var primaryGpu = Hardware.Gpus.FirstOrDefault();
+        PrimaryGpuName = primaryGpu?.Name ?? "نامشخص";
+        PrimaryGpuVram = primaryGpu != null ? $"{primaryGpu.VramDisplay} VRAM" : "نامشخص";
+        CpuDisplay = Hardware.CpuName;
+        var effTier = _hwService.ResolveEffectiveTier(Settings.SelectedCpuTier, Hardware);
+        CpuTierBadge = effTier switch
+        {
+            CpuTier.Avx512 => "AVX-512",
+            CpuTier.Avx2 => "AVX2",
+            _ => "SSE2"
+        };
+        PrereqsAllOk = Hardware.HasVc2010X86 && Hardware.HasD3dx9_41 && Hardware.HasD3dx9_43 && Hardware.VulkanAvailable;
+        PrereqBadgeText = PrereqsAllOk ? "همه پیش‌نیازها آماده" : "نیازمند بررسی";
+        PrereqDetailText = string.Join("  •  ", new[]
+        {
+            Hardware.HasVc2010X86 ? "VC++ ✓" : "VC++ ✕",
+            (Hardware.HasD3dx9_41 && Hardware.HasD3dx9_43) ? "DX9 ✓" : "DX9 ✕",
+            Hardware.VulkanAvailable ? "Vulkan ✓" : "Vulkan ✕"
+        });
+
+        // Populate settings bindings
+        _settingServerUrl = Settings.ServerBaseUrl;
+        _settingInstallDir = Settings.GameInstallDir;
+        _installModalPath = Settings.GameInstallDir;
+        _installModalBuildCache = Settings.AutoBuildCachesAfterUpdate;
+        _settingConcurrency = Settings.MaxConcurrentDownloads;
+        _settingBandwidthMbps = (int)(Settings.BandwidthLimitBytesPerSec / (1024 * 1024));
+        _settingCpuTierIndex = (int)Settings.SelectedCpuTier;
+        _settingAutoCache = Settings.AutoBuildCachesAfterUpdate;
+        _settingRequireSig = Settings.RequireManifestSignature;
+        _settingPublicKey = Settings.ManifestPublicKeyBase64;
+
+        Tickets.CollectionChanged += (_, _) => OnPropertyChanged(nameof(NoTickets));
+        SeedDefaultAboutContent();
+        LoadGameConfigIntoUi();
+        RefreshLocalGameState();
+
+        // Wire commands
+        PrimaryActionCommand = new AsyncRelayCommand(OnPrimaryActionAsync);
+        PauseDownloadCommand = new RelayCommand(PauseDownload, () => _isBusy);
+        VerifyRepairCommand = new AsyncRelayCommand(VerifyAndRepairAsync, () => !_isBusy);
+        RebuildCachesCommand = new AsyncRelayCommand(RebuildCachesAsync, () => !_isBusy && _isGameInstalled);
+        ApplyLauncherUpdateCommand = new AsyncRelayCommand(ApplyLauncherUpdateAsync);
+        DismissAvAlertCommand = new RelayCommand(() => IsAvAlertOpen = false);
+        RefreshCommand = new AsyncRelayCommand(InitializeOnlineAsync);
+        BrowseInstallDirCommand = new RelayCommand(BrowseInstallDir);
+        SaveSettingsCommand = new RelayCommand(SaveSettings);
+        ToggleAuthModeCommand = new RelayCommand(() => { IsRegisterMode = !IsRegisterMode; AuthError = ""; });
+        SkipAuthOfflineCommand = new RelayCommand(() => IsAuthOverlayOpen = false);
+        OpenAuthCommand = new RelayCommand(() => { AuthError = ""; IsAuthOverlayOpen = true; });
+        LogoutCommand = new AsyncRelayCommand(LogoutAsync);
+        OpenLightboxCommand = new RelayCommand(o => OpenLightbox((o as GalleryVm) ?? SelectedGalleryItem));
+        CloseLightboxCommand = new RelayCommand(() => IsLightboxOpen = false);
+        LightboxPrevCommand = new RelayCommand(() => StepLightbox(-1));
+        LightboxNextCommand = new RelayCommand(() => StepLightbox(1));
+        SelectGalleryCommand = new RelayCommand(o => { if (o is GalleryVm g) SelectedGalleryItem = g; });
+        PrevGalleryCommand = new RelayCommand(() => StepGallery(-1));
+        NextGalleryCommand = new RelayCommand(() => StepGallery(1));
+        SelectComparisonCommand = new RelayCommand(o => { if (o is CompareVm c) SelectedComparison = c; });
+        PrevComparisonCommand = new RelayCommand(() => StepComparison(-1));
+        NextComparisonCommand = new RelayCommand(() => StepComparison(1));
+        OpenCompareFullscreenCommand = new RelayCommand(() => { if (SelectedComparison != null) IsCompareFullscreen = true; });
+        CloseCompareFullscreenCommand = new RelayCommand(() => IsCompareFullscreen = false);
+        LoadTicketsCommand = new AsyncRelayCommand(LoadTicketsAsync);
+        SubmitTicketCommand = new AsyncRelayCommand(SubmitTicketAsync);
+        SendReplyCommand = new AsyncRelayCommand(SendReplyAsync);
+        PickAttachmentCommand = new RelayCommand(PickAttachment);
+        SelectTicketCommand = new AsyncRelayCommand(async o =>
+        {
+            if (o is TicketSummaryDto s) await OpenTicketAsync(s.Id);
+        });
+
+        BrowseInstallModalDirCommand = new RelayCommand(BrowseInstallModalDir);
+        CancelInstallModalCommand = new RelayCommand(() => IsInstallModalOpen = false);
+        ConfirmInstallModalCommand = new AsyncRelayCommand(ConfirmInstallModalAsync);
+
+        UpdateInstallDiskSpace();
+
+        if (!skipOnlineInit)
+            _ = InitializeOnlineAsync();
+        else
+            StatusMessage = "آماده دانلود نسخه بازسازی‌شده بازی.";
+    }
+
+    private void SeedDefaultAboutContent()
+    {
+        if (Features.Count == 0)
+        {
+            Features.Add(new FeatureItem { Title = "بازسازی گرافیکی و سایه‌های مدرن", Detail = "نورپردازی ACES v2، سایه‌های HW-PCF با رزولوشن 4096×4096 و درختان طبیعی ضدسوسو (ATOC)." });
+            Features.Add(new FeatureItem { Title = "فارسی‌سازی کامل با RTL واقعی", Detail = "رندر متن با DirectWrite و فونت Vazirmatn، ترجمه منوها، راهنما و بریفینگ‌ها با سوییچ زنده." });
+            Features.Add(new FeatureItem { Title = "هوش مصنوعی ۵ سطحی و سقف نیروی بالاتر", Detail = "سطوح Easy تا Nightmare، دکمه‌های تنظیمات لابی و همگام‌سازی خودکار مالتی‌پلیر." });
+            Features.Add(new FeatureItem { Title = "نت‌کد بهینه Direct-UDP / LAN", Detail = "پشتیبانی از UPnP/STUN، فشرده‌سازی LZ4، تصحیح خطای FEC و ذخیره خودکار همگام." });
+        }
+        if (MinRequirements.Count == 0)
+        {
+            MinRequirements.Add("سیستم‌عامل: ویندوز ۷ سرویس‌پک ۱ / ۱۰ / ۱۱ (۶۴ بیتی)");
+            MinRequirements.Add("پردازنده: پشتیبانی از SSE2");
+            MinRequirements.Add("رم: ۴ گیگابایت | گرافیک: DirectX 9 / Vulkan");
+            MinRequirements.Add("فضای خالی: ۱۵ گیگابایت");
+        }
+        if (RecRequirements.Count == 0)
+        {
+            RecRequirements.Add("سیستم‌عامل: ویندوز ۱۰ / ۱۱ (۶۴ بیتی)");
+            RecRequirements.Add("پردازنده: پشتیبانی از AVX2 یا AVX-512");
+            RecRequirements.Add("رم: ۸ گیگابایت | گرافیک: ۴ GB VRAM با Vulkan 1.3");
+            RecRequirements.Add("ذخیره‌سازی: SSD");
+        }
+        if (Changelog.Count == 0)
+        {
+            Changelog.Add(new ChangelogEntry
+            {
+                Version = "1.0.0",
+                Date = "2026-12-22",
+                Notes = ["انتشار اولیه پکیج Definitive Remaster", "کش آفلاین قابل‌حمل شیدر و رابط کاربری", "فارسی‌سازی کامل و لانچر اختصاصی"]
+            });
+        }
+    }
+
+    // --- Properties ---
+    public int SelectedTabIndex { get => _selectedTabIndex; set { if (SetProperty(ref _selectedTabIndex, value) && value == 4 && _session != null) _ = LoadTicketsAsync(); } }
+    public bool IsAuthOverlayOpen { get => _isAuthOverlayOpen; set => SetProperty(ref _isAuthOverlayOpen, value); }
+    public bool IsLoginMode { get => !_isRegisterMode; set { if (value == _isRegisterMode) IsRegisterMode = !value; } }
+    public bool IsRegisterMode
+    {
+        get => _isRegisterMode;
+        set
+        {
+            if (SetProperty(ref _isRegisterMode, value))
+            {
+                _authTouched = false;
+                AuthError = "";
+                OnPropertyChanged(nameof(IsLoginMode));
+                OnPropertyChanged(nameof(AuthActionLabel));
+                OnPropertyChanged(nameof(UsernameFieldLabel));
+                OnPropertyChanged(nameof(ShowUsernameValidBadge));
+                OnPropertyChanged(nameof(ShowPasswordValidBadge));
+                OnPropertyChanged(nameof(UsernameHint));
+                OnPropertyChanged(nameof(EmailHint));
+                OnPropertyChanged(nameof(PhoneHint));
+                OnPropertyChanged(nameof(PasswordHint));
+                OnPropertyChanged(nameof(ConfirmPasswordHint));
+                NotifyAuthValidation();
+            }
+        }
+    }
+    public string AuthActionLabel => IsRegisterMode ? "ساخت حساب و ورود" : "ورود به حساب";
+    public string AuthUsername { get => _authUsername; set { if (SetProperty(ref _authUsername, value)) NotifyAuthValidation(); } }
+    public string AuthEmail { get => _authEmail; set { if (SetProperty(ref _authEmail, value)) NotifyAuthValidation(); } }
+    public string AuthPhoneTail
+    {
+        get => _authPhoneTail;
+        set
+        {
+            var digits = new string((value ?? "").Where(char.IsDigit).Take(9).ToArray());
+            if (SetProperty(ref _authPhoneTail, digits)) NotifyAuthValidation();
+        }
+    }
+    public string AuthPassword { get => _authPassword; set { if (SetProperty(ref _authPassword, value)) NotifyAuthValidation(); } }
+    public string AuthConfirmPassword { get => _authConfirmPassword; set { if (SetProperty(ref _authConfirmPassword, value)) NotifyAuthValidation(); } }
+    public string AuthError { get => _authError; set => SetProperty(ref _authError, value); }
+
+    public bool IsUsernameValid => IsRegisterMode ? UsernameRx.IsMatch(AuthUsername.Trim()) : !string.IsNullOrWhiteSpace(AuthUsername);
+    public bool IsEmailValid => EmailRx.IsMatch(AuthEmail.Trim());
+    public bool IsPhoneValid => PhoneTailRx.IsMatch(AuthPhoneTail);
+    public bool IsPasswordValid => IsRegisterMode ? AuthPassword.Length >= 8 : AuthPassword.Length >= 1;
+    public bool IsConfirmPasswordValid => !string.IsNullOrEmpty(AuthConfirmPassword) && AuthConfirmPassword == AuthPassword;
+    public int PasswordStrengthScore => ComputePasswordStrength(AuthPassword);
+    public double PasswordStrengthPercent => PasswordStrengthScore * 25.0;
+    public string PasswordStrengthLabel => PasswordStrengthScore switch
+    {
+        0 => "",
+        1 => "ضعیف",
+        2 => "متوسط",
+        3 => "قوی",
+        _ => "بسیار قوی"
+    };
+
+    public string UsernameFieldLabel => IsRegisterMode ? "نام کاربری" : "نام کاربری، ایمیل یا موبایل";
+    public bool ShowUsernameValidBadge => IsRegisterMode && IsUsernameValid;
+    public bool ShowPasswordValidBadge => IsRegisterMode && IsPasswordValid;
+    public bool ShowUsernameError => (_authTouched || AuthUsername.Length > 0) && !IsUsernameValid;
+    public bool ShowEmailError => IsRegisterMode && (_authTouched || AuthEmail.Length > 0) && !IsEmailValid;
+    public bool ShowPhoneError => IsRegisterMode && (_authTouched || AuthPhoneTail.Length > 0) && !IsPhoneValid;
+    public bool ShowPasswordError => IsRegisterMode && (_authTouched || AuthPassword.Length > 0) && !IsPasswordValid;
+    public bool ShowConfirmError => IsRegisterMode && (_authTouched || AuthConfirmPassword.Length > 0) && !IsConfirmPasswordValid;
+
+    public string UsernameHint => IsRegisterMode ? "۳ تا ۳۲ کاراکتر انگلیسی، عدد یا . _ -" : "نام کاربری، ایمیل یا شماره موبایل";
+    public string EmailHint => "ایمیل معتبر وارد کنید (مثال: name@example.com)";
+    public string PhoneHint => "دقیقاً ۹ رقم بعد از 09 وارد کنید";
+    public string PasswordHint => "رمز عبور باید حداقل ۸ کاراکتر باشد";
+    public string ConfirmPasswordHint => "رمز عبور و تکرار آن یکسان نیستند";
+    public bool CanSubmitAuth => !IsRegisterMode || (IsUsernameValid && IsEmailValid && IsPhoneValid && IsPasswordValid && IsConfirmPasswordValid);
+
+    private void NotifyAuthValidation()
+    {
+        OnPropertyChanged(nameof(IsUsernameValid));
+        OnPropertyChanged(nameof(ShowUsernameValidBadge));
+        OnPropertyChanged(nameof(ShowPasswordValidBadge));
+        OnPropertyChanged(nameof(IsEmailValid));
+        OnPropertyChanged(nameof(IsPhoneValid));
+        OnPropertyChanged(nameof(IsPasswordValid));
+        OnPropertyChanged(nameof(IsConfirmPasswordValid));
+        OnPropertyChanged(nameof(PasswordStrengthScore));
+        OnPropertyChanged(nameof(PasswordStrengthPercent));
+        OnPropertyChanged(nameof(PasswordStrengthLabel));
+        OnPropertyChanged(nameof(ShowUsernameError));
+        OnPropertyChanged(nameof(ShowEmailError));
+        OnPropertyChanged(nameof(ShowPhoneError));
+        OnPropertyChanged(nameof(ShowPasswordError));
+        OnPropertyChanged(nameof(ShowConfirmError));
+        OnPropertyChanged(nameof(CanSubmitAuth));
+    }
+
+    private static int ComputePasswordStrength(string p)
+    {
+        if (string.IsNullOrEmpty(p)) return 0;
+        int score = 0;
+        if (p.Length >= 8) score++;
+        if (p.Length >= 12) score++;
+        if (p.Any(char.IsDigit) && p.Any(char.IsLetter)) score++;
+        if (p.Any(c => !char.IsLetterOrDigit(c))) score++;
+        return Math.Clamp(score, 1, 4);
+    }
+    public string LoggedInUser { get => _loggedInUser; set => SetProperty(ref _loggedInUser, value); }
+    public bool IsAuthenticated { get => _isAuthenticated; set { if (SetProperty(ref _isAuthenticated, value)) { OnPropertyChanged(nameof(UserStatusLabel)); OnPropertyChanged(nameof(IsGuest)); } } }
+    public bool IsGuest => !IsAuthenticated;
+    public string UserStatusLabel => IsAuthenticated ? "حساب فعال" : "حالت آفلاین";
+    public bool IsServerOnline { get => _isServerOnline; set { if (SetProperty(ref _isServerOnline, value)) OnPropertyChanged(nameof(ServerStatusLabel)); } }
+    public string ServerStatusLabel => IsServerOnline ? "متصل" : "آفلاین";
+    public string StatusMessage { get => _statusMessage; set => SetProperty(ref _statusMessage, value); }
+    public string BannerText { get => _bannerText; set => SetProperty(ref _bannerText, value); }
+    public bool HasLauncherUpdate { get => _hasLauncherUpdate; set => SetProperty(ref _hasLauncherUpdate, value); }
+    public string PrimaryActionLabel { get => _primaryActionLabel; set => SetProperty(ref _primaryActionLabel, value); }
+    public bool IsBusy { get => _isBusy; set { if (SetProperty(ref _isBusy, value)) OnPropertyChanged(nameof(ShowProgressBar)); } }
+    public bool IsPaused { get => _isPaused; set { if (SetProperty(ref _isPaused, value)) OnPropertyChanged(nameof(ShowProgressBar)); } }
+    public bool ShowProgressBar => IsBusy || IsPaused || _hasResumableDownload;
+    public double ProgressPercent { get => _progressPercent; set { if (SetProperty(ref _progressPercent, value)) OnPropertyChanged(nameof(ProgressPercentText)); } }
+    public string ProgressPercentText => $"{ProgressPercent:0.0}%";
+    public string ProgressSpeedText { get => _progressSpeedText; set => SetProperty(ref _progressSpeedText, value); }
+    public string ProgressEtaText { get => _progressEtaText; set => SetProperty(ref _progressEtaText, value); }
+    public string ProgressDetailText { get => _progressDetailText; set => SetProperty(ref _progressDetailText, value); }
+    public string HeroImagePath { get => _heroImagePath; set => SetProperty(ref _heroImagePath, value); }
+    public string InstalledVersionText { get => _installedVersionText; set => SetProperty(ref _installedVersionText, value); }
+    public string LatestVersionText { get => _latestVersionText; set => SetProperty(ref _latestVersionText, value); }
+
+    // Install Modal properties
+    public bool IsInstallModalOpen { get => _isInstallModalOpen; set => SetProperty(ref _isInstallModalOpen, value); }
+    public string InstallModalPath { get => _installModalPath; set { if (SetProperty(ref _installModalPath, value)) UpdateInstallDiskSpace(); } }
+    public bool InstallModalBuildCache { get => _installModalBuildCache; set { if (SetProperty(ref _installModalBuildCache, value)) UpdateInstallDiskSpace(); } }
+    public string InstallModalDriveLabel { get => _installModalDriveLabel; set => SetProperty(ref _installModalDriveLabel, value); }
+    public string InstallModalDownloadSize { get => _installModalDownloadSize; set => SetProperty(ref _installModalDownloadSize, value); }
+    public string InstallModalRequiredSpace { get => _installModalRequiredSpace; set => SetProperty(ref _installModalRequiredSpace, value); }
+    public string InstallModalFreeSpace { get => _installModalFreeSpace; set => SetProperty(ref _installModalFreeSpace, value); }
+    public double InstallModalSpacePercent { get => _installModalSpacePercent; set => SetProperty(ref _installModalSpacePercent, value); }
+    public bool InstallModalHasEnoughSpace { get => _installModalHasEnoughSpace; set => SetProperty(ref _installModalHasEnoughSpace, value); }
+    public string InstallModalMessage { get => _installModalMessage; set => SetProperty(ref _installModalMessage, value); }
+
+    public bool IsAvAlertOpen { get => _isAvAlertOpen; set => SetProperty(ref _isAvAlertOpen, value); }
+    public string AvAlertDetails { get => _avAlertDetails; set => SetProperty(ref _avAlertDetails, value); }
+    public string GameTitle { get => _gameTitle; set => SetProperty(ref _gameTitle, value); }
+    public string GameSubtitle { get => _gameSubtitle; set => SetProperty(ref _gameSubtitle, value); }
+    public string GameDescription { get => _gameDescription; set => SetProperty(ref _gameDescription, value); }
+    public CompareVm? SelectedComparison
+    {
+        get => _selectedComparison;
+        set
+        {
+            if (SetProperty(ref _selectedComparison, value))
+            {
+                foreach (var c in Comparisons) c.IsSelected = ReferenceEquals(c, value);
+                OnPropertyChanged(nameof(ComparisonCounterText));
+            }
+        }
+    }
+    public string ComparisonCounterText
+    {
+        get
+        {
+            if (Comparisons.Count == 0 || SelectedComparison == null) return "0 / 0";
+            var idx = Comparisons.IndexOf(SelectedComparison);
+            return $"{idx + 1} / {Comparisons.Count}";
+        }
+    }
+    private void StepComparison(int delta)
+    {
+        if (Comparisons.Count == 0) return;
+        var idx = SelectedComparison == null ? 0 : Comparisons.IndexOf(SelectedComparison);
+        SelectedComparison = Comparisons[(idx + delta + Comparisons.Count) % Comparisons.Count];
+    }
+    public bool IsCompareFullscreen { get => _isCompareFullscreen; set => SetProperty(ref _isCompareFullscreen, value); }
+    public GalleryVm? SelectedGalleryItem
+    {
+        get => _selectedGalleryItem;
+        set
+        {
+            if (SetProperty(ref _selectedGalleryItem, value))
+            {
+                foreach (var g in Gallery) g.IsSelected = ReferenceEquals(g, value);
+                OnPropertyChanged(nameof(GalleryCounterText));
+            }
+        }
+    }
+    public string GalleryCounterText
+    {
+        get
+        {
+            if (Gallery.Count == 0 || SelectedGalleryItem == null) return "0 / 0";
+            var idx = Gallery.IndexOf(SelectedGalleryItem);
+            return $"{idx + 1} / {Gallery.Count}";
+        }
+    }
+    private void StepGallery(int delta)
+    {
+        if (Gallery.Count == 0) return;
+        var idx = SelectedGalleryItem == null ? 0 : Gallery.IndexOf(SelectedGalleryItem);
+        SelectedGalleryItem = Gallery[(idx + delta + Gallery.Count) % Gallery.Count];
+    }
+    public bool IsLightboxOpen { get => _isLightboxOpen; set => SetProperty(ref _isLightboxOpen, value); }
+    public GalleryVm? LightboxItem { get => _lightboxItem; set => SetProperty(ref _lightboxItem, value); }
+    public TicketDetailDto? SelectedTicket { get => _selectedTicket; set => SetProperty(ref _selectedTicket, value); }
+    public string NewTicketTitle { get => _newTicketTitle; set => SetProperty(ref _newTicketTitle, value); }
+    public string NewTicketCategory { get => _newTicketCategory; set => SetProperty(ref _newTicketCategory, value); }
+    public string NewTicketBody { get => _newTicketBody; set => SetProperty(ref _newTicketBody, value); }
+    public string NewTicketAttachment { get => _newTicketAttachment; set => SetProperty(ref _newTicketAttachment, value); }
+    public bool AttachSystemLog { get => _attachSystemLog; set => SetProperty(ref _attachSystemLog, value); }
+    public string ReplyBody { get => _replyBody; set => SetProperty(ref _replyBody, value); }
+    public string TicketFeedback { get => _ticketFeedback; set => SetProperty(ref _ticketFeedback, value); }
+
+    // Settings properties
+    public string SettingServerUrl { get => _settingServerUrl; set => SetProperty(ref _settingServerUrl, value); }
+    public string SettingInstallDir { get => _settingInstallDir; set => SetProperty(ref _settingInstallDir, value); }
+    public int SettingConcurrency { get => _settingConcurrency; set => SetProperty(ref _settingConcurrency, value); }
+    public int SettingBandwidthMbps { get => _settingBandwidthMbps; set => SetProperty(ref _settingBandwidthMbps, value); }
+    public int SettingCpuTierIndex { get => _settingCpuTierIndex; set => SetProperty(ref _settingCpuTierIndex, value); }
+    public bool SettingAutoCache { get => _settingAutoCache; set => SetProperty(ref _settingAutoCache, value); }
+    public bool SettingRequireSig { get => _settingRequireSig; set => SetProperty(ref _settingRequireSig, value); }
+    public string SettingPublicKey { get => _settingPublicKey; set => SetProperty(ref _settingPublicKey, value); }
+    public bool SettingPersianLang { get => _settingPersianLang; set => SetProperty(ref _settingPersianLang, value); }
+    public bool SettingDxvkHud { get => _settingDxvkHud; set => SetProperty(ref _settingDxvkHud, value); }
+    public string SettingDifficulty { get => _settingDifficulty; set => SetProperty(ref _settingDifficulty, value); }
+    public string SettingMpMode { get => _settingMpMode; set => SetProperty(ref _settingMpMode, value); }
+    public string SettingPeerIp { get => _settingPeerIp; set => SetProperty(ref _settingPeerIp, value); }
+    public int SettingPort { get => _settingPort; set => SetProperty(ref _settingPort, value); }
+    public string SettingsSavedToast { get => _settingsSavedToast; set => SetProperty(ref _settingsSavedToast, value); }
+
+    // --- Install Modal Logic ---
+    public void OpenInstallModal()
+    {
+        InstallModalPath = Settings.GameInstallDir;
+        InstallModalBuildCache = Settings.AutoBuildCachesAfterUpdate;
+        UpdateInstallDiskSpace();
+        IsInstallModalOpen = true;
+    }
+
+    private void BrowseInstallModalDir()
+    {
+        var dlg = new OpenFolderDialog { Title = "انتخاب پوشه نصب Stronghold Legends" };
+        if (dlg.ShowDialog() == true)
+        {
+            var chosen = dlg.FolderName;
+            // Suggest clean subfolder when picking a drive root directly
+            if (Path.GetPathRoot(chosen)?.TrimEnd('\\').Equals(chosen.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) == true)
+                chosen = Path.Combine(chosen, "Stronghold Legends Definitive Edition");
+            InstallModalPath = chosen;
+        }
+    }
+
+    private void UpdateInstallDiskSpace()
+    {
+        var rawBytes = _remoteManifest?.TotalRawBytes > 0 ? _remoteManifest.TotalRawBytes : DefaultRawEstimateBytes;
+        var compBytes = _remoteManifest?.TotalCompressedBytes > 0 ? _remoteManifest.TotalCompressedBytes : DefaultCompressedEstimateBytes;
+        var reqBytes = rawBytes + (InstallModalBuildCache ? LocalUiCacheEstimateBytes : 0) + SafetyHeadroomBytes;
+
+        InstallModalDownloadSize = $"{compBytes / 1073741824.0:0.0} GB";
+        InstallModalRequiredSpace = $"{reqBytes / 1073741824.0:0.0} GB";
+
+        try
+        {
+            var path = string.IsNullOrWhiteSpace(InstallModalPath) ? Settings.GameInstallDir : InstallModalPath.Trim();
+            var root = Path.GetPathRoot(Path.GetFullPath(path));
+            if (string.IsNullOrEmpty(root))
+                throw new ArgumentException("مسیر نامعتبر است.");
+
+            var drive = new DriveInfo(root);
+            if (!drive.IsReady)
+                throw new IOException("درایو در دسترس نیست.");
+
+            var free = drive.AvailableFreeSpace;
+            InstallModalDriveLabel = drive.Name.TrimEnd('\\');
+            InstallModalFreeSpace = $"{free / 1073741824.0:0.0} GB";
+            InstallModalSpacePercent = Math.Clamp(reqBytes * 100.0 / Math.Max(1, free), 0, 100);
+            InstallModalHasEnoughSpace = free >= reqBytes;
+            InstallModalMessage = InstallModalHasEnoughSpace
+                ? $"فضای خالی درایو {InstallModalDriveLabel} برای نصب کامل کافی است."
+                : $"فضای خالی درایو {InstallModalDriveLabel} کافی نیست — حداقل {reqBytes / 1073741824.0:0.0} GB فضا لازم است.";
+        }
+        catch
+        {
+            InstallModalDriveLabel = "—";
+            InstallModalFreeSpace = "نامشخص";
+            InstallModalSpacePercent = 0;
+            InstallModalHasEnoughSpace = false;
+            InstallModalMessage = "مسیر نصب معتبر نیست. لطفاً یک پوشه معتبر انتخاب کنید.";
+        }
+    }
+
+    private async Task ConfirmInstallModalAsync()
+    {
+        UpdateInstallDiskSpace();
+        if (!InstallModalHasEnoughSpace) return;
+
+        Settings.GameInstallDir = InstallModalPath.Trim();
+        Settings.AutoBuildCachesAfterUpdate = InstallModalBuildCache;
+        SettingInstallDir = Settings.GameInstallDir;
+        SettingAutoCache = Settings.AutoBuildCachesAfterUpdate;
+        _settingsStore.Save(Settings);
+
+        IsInstallModalOpen = false;
+        await StartDownloadOrUpdateAsync(forceVerifyAll: false);
+    }
+
+    // --- Auth actions ---
+    public async Task SubmitAuthAsync(string password, string confirmPassword = "")
+    {
+        AuthError = "";
+        _authTouched = true;
+        AuthPassword = password ?? "";
+        if (IsRegisterMode) AuthConfirmPassword = confirmPassword ?? "";
+        NotifyAuthValidation();
+
+        if (IsRegisterMode)
+        {
+            if (!CanSubmitAuth)
+            {
+                AuthError = "لطفاً همه فیلدهای الزامی را به‌درستی تکمیل کنید.";
+                return;
+            }
+            var fullPhone = "09" + AuthPhoneTail;
+            var res = await _api.RegisterAsync(AuthUsername.Trim(), AuthEmail.Trim(), fullPhone, AuthPassword);
+            HandleAuthResult(res);
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(AuthUsername) || string.IsNullOrEmpty(AuthPassword))
+            {
+                AuthError = "شناسه کاربری و رمز عبور الزامی است.";
+                return;
+            }
+            var res = await _api.LoginAsync(AuthUsername.Trim(), AuthPassword);
+            HandleAuthResult(res);
+        }
+    }
+
+    private void HandleAuthResult((bool Ok, string? Error, StoredSession? Session) res)
+    {
+        if (!res.Ok || res.Session is null)
+        {
+            AuthError = CleanNetworkError(res.Error ?? "عملیات ناموفق بود.");
+            return;
+        }
+        _session = res.Session;
+        _sessionStore.Save(_session);
+        _api.SetToken(_session.Token);
+        LoggedInUser = _session.Username;
+        IsAuthenticated = true;
+        IsAuthOverlayOpen = false;
+        _ = LoadTicketsAsync();
+    }
+
+    private async Task LogoutAsync()
+    {
+        await _api.LogoutAsync();
+        _sessionStore.Clear();
+        _session = null;
+        _api.SetToken(null);
+        LoggedInUser = "کاربر مهمان";
+        IsAuthenticated = false;
+        Tickets.Clear();
+        SelectedTicket = null;
+        IsAuthOverlayOpen = true;
+    }
+
+    // --- Local & Online Sync ---
+    private void LoadGameConfigIntoUi()
+    {
+        if (!Directory.Exists(Settings.GameInstallDir)) return;
+        var cfg = _gameCfgService.Read(Settings.GameInstallDir);
+        _settingPersianLang = cfg.Language != "en";
+        _settingDxvkHud = cfg.ShowDxvkHud;
+        _settingDifficulty = cfg.Difficulty;
+        _settingMpMode = cfg.MultiplayerMode;
+        _settingPeerIp = cfg.PeerIp;
+        _settingPort = cfg.Port;
+        OnPropertyChanged(nameof(SettingPersianLang));
+        OnPropertyChanged(nameof(SettingDxvkHud));
+        OnPropertyChanged(nameof(SettingDifficulty));
+        OnPropertyChanged(nameof(SettingMpMode));
+        OnPropertyChanged(nameof(SettingPeerIp));
+        OnPropertyChanged(nameof(SettingPort));
+    }
+
+    private void RefreshLocalGameState()
+    {
+        var exePath = Path.Combine(Settings.GameInstallDir, "StrongholdLegends.exe");
+        _isGameInstalled = File.Exists(exePath);
+        _hasResumableDownload = DownloadEngine.LoadResumeState(Settings.GameInstallDir) != null;
+        OnPropertyChanged(nameof(ShowProgressBar));
+        InstalledVersionText = _isGameInstalled
+            ? (string.IsNullOrWhiteSpace(Settings.InstalledGameVersion) ? "نصب‌شده" : $"v{Settings.InstalledGameVersion}")
+            : "نصب نشده";
+
+        var localHero = Path.Combine(Settings.GameInstallDir, "interface", "backgrounds", "loading.jpg");
+        if (File.Exists(localHero)) HeroImagePath = localHero;
+        else if (string.IsNullOrWhiteSpace(HeroImagePath)) HeroImagePath = DefaultHeroPackUri;
+
+        UpdatePrimaryButtonLabel();
+    }
+
+    private void UpdatePrimaryButtonLabel()
+    {
+        if (_isBusy) PrimaryActionLabel = "در حال انجام...";
+        else if (_hasResumableDownload) PrimaryActionLabel = "ادامه دانلود";
+        else if (!_isGameInstalled) PrimaryActionLabel = "دانلود و نصب بازی";
+        else if (_hasGameUpdate) PrimaryActionLabel = "به‌روزرسانی بازی";
+        else PrimaryActionLabel = "شروع بازی";
+    }
+
+    private static string CleanNetworkError(string msg)
+    {
+        if (msg.Contains("actively refused", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("No such host", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("Unable to connect", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("timed out", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("HttpRequestException", StringComparison.OrdinalIgnoreCase))
+            return "عدم دسترسی به سرور — اتصال اینترنت یا آدرس سرور را بررسی کنید.";
+        return msg;
+    }
+
+    public async Task InitializeOnlineAsync()
+    {
+        RefreshLocalGameState();
+        StatusMessage = "در حال اتصال به سرور...";
+        try
+        {
+            var updTask = _launcherUpdater.CheckAsync();
+            var contentTask = _api.GetContentAsync(GameId);
+            Task<(GameManifest, bool)>? manTask = null;
+            try { manTask = _api.GetSignedManifestAsync(GameId); } catch { }
+
+            await Task.WhenAll(updTask, contentTask);
+            var upd = await updTask;
+            var content = await contentTask;
+
+            IsServerOnline = content != null || upd != null;
+            if (upd is { HasUpdate: true })
+            {
+                _pendingLauncherUpdate = upd;
+                HasLauncherUpdate = true;
+                BannerText = $"نسخه جدید لانچر (v{upd.LatestVersion}) آماده است!";
+            }
+
+            if (content != null) ApplyContent(content);
+
+            if (manTask != null)
+            {
+                try
+                {
+                    var (manifest, _) = await manTask;
+                    _remoteManifest = manifest;
+                    LatestVersionText = $"v{manifest.Version}";
+                    _hasGameUpdate = _isGameInstalled && manifest.Version != Settings.InstalledGameVersion;
+                    IsServerOnline = true;
+                    StatusMessage = _hasGameUpdate
+                        ? $"آپدیت جدید v{manifest.Version} در دسترس است!"
+                        : (_isGameInstalled ? "بازی آماده اجراست." : $"نسخه v{manifest.Version} آماده دانلود و نصب است.");
+                }
+                catch (Exception ex)
+                {
+                    StatusMessage = _isGameInstalled ? "حالت آفلاین — بازی آماده اجراست." : CleanNetworkError(ex.Message);
+                }
+            }
+            else if (!IsServerOnline)
+            {
+                StatusMessage = _isGameInstalled ? "حالت آفلاین — بازی آماده اجراست." : "سرور در دسترس نیست (حالت آفلاین).";
+            }
+        }
+        catch (Exception ex)
+        {
+            IsServerOnline = false;
+            StatusMessage = _isGameInstalled ? "حالت آفلاین — بازی آماده اجراست." : CleanNetworkError(ex.Message);
+        }
+        UpdatePrimaryButtonLabel();
+    }
+
+    private void ApplyContent(GameContentDto c)
+    {
+        GameTitle = c.Title;
+        GameSubtitle = c.Subtitle;
+        if (!string.IsNullOrWhiteSpace(c.Description)) GameDescription = c.Description;
+        if (!string.IsNullOrWhiteSpace(c.HeroImageUrl)) HeroImagePath = _api.ResolveMediaUrl(c.HeroImageUrl);
+
+        if (c.Features.Count > 0) { Features.Clear(); foreach (var f in c.Features) Features.Add(f); }
+        if (c.Requirements.Minimum.Count > 0) { MinRequirements.Clear(); foreach (var r in c.Requirements.Minimum) MinRequirements.Add(r); }
+        if (c.Requirements.Recommended.Count > 0) { RecRequirements.Clear(); foreach (var r in c.Requirements.Recommended) RecRequirements.Add(r); }
+        if (c.Changelog.Count > 0) { Changelog.Clear(); foreach (var ch in c.Changelog) Changelog.Add(ch); }
+
+        Gallery.Clear();
+        foreach (var g in c.Gallery)
+        {
+            var full = _api.ResolveMediaUrl(g.ImageUrl);
+            var thumb = string.IsNullOrWhiteSpace(g.ThumbUrl) ? full : _api.ResolveMediaUrl(g.ThumbUrl);
+            Gallery.Add(new GalleryVm { Title = g.Title, Caption = g.Caption, Category = g.Category, ImageUrl = full, ThumbUrl = thumb });
+        }
+        SelectedGalleryItem = Gallery.FirstOrDefault();
+
+        Comparisons.Clear();
+        foreach (var cp in c.Comparisons)
+            Comparisons.Add(new CompareVm
+            {
+                Title = cp.Title,
+                Category = cp.Category,
+                Description = cp.Description,
+                BeforeUrl = _api.ResolveMediaUrl(cp.BeforeUrl),
+                AfterUrl = _api.ResolveMediaUrl(cp.AfterUrl),
+                BeforeLabel = cp.BeforeLabel,
+                AfterLabel = cp.AfterLabel
+            });
+        SelectedComparison = Comparisons.FirstOrDefault();
+    }
+
+    // --- Game Launch / Download / Update / Verify ---
+    private async Task OnPrimaryActionAsync()
+    {
+        if (_isGameInstalled && !_hasGameUpdate && !_hasResumableDownload)
+        {
+            LaunchGame();
+            return;
+        }
+        if (!_isGameInstalled && !_hasResumableDownload)
+        {
+            OpenInstallModal();
+            return;
+        }
+        await StartDownloadOrUpdateAsync(forceVerifyAll: false);
+    }
+
+    private void LaunchGame()
+    {
+        var exePath = Path.Combine(Settings.GameInstallDir, "StrongholdLegends.exe");
+        var asiPath = Path.Combine(Settings.GameInstallDir, "sh2perf.asi");
+        if (!File.Exists(exePath) || !File.Exists(asiPath))
+        {
+            var missing = !File.Exists(exePath) ? "StrongholdLegends.exe" : "sh2perf.asi";
+            ShowAvBlockedAlert(missing);
+            return;
+        }
+        try
+        {
+            var effTier = _hwService.ResolveEffectiveTier(Settings.SelectedCpuTier, Hardware);
+            GameConfigService.ApplyCpuVariantIfPresent(Settings.GameInstallDir, effTier);
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = exePath,
+                WorkingDirectory = Settings.GameInstallDir,
+                UseShellExecute = true
+            });
+            StatusMessage = "بازی اجرا شد. از بازی لذت ببرید!";
+        }
+        catch (Exception ex) when (DownloadEngine.IsAvBlockException(ex))
+        {
+            ShowAvBlockedAlert("StrongholdLegends.exe");
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"خطا در اجرای بازی: {ex.Message}";
+        }
+    }
+
+    private void PauseDownload()
+    {
+        IsPaused = true;
+        _downloadCts?.Cancel();
+        StatusMessage = "دانلود متوقف شد. هر زمان خواستید می‌توانید ادامه دهید.";
+    }
+
+    private async Task VerifyAndRepairAsync() => await StartDownloadOrUpdateAsync(forceVerifyAll: true);
+
+    private async Task StartDownloadOrUpdateAsync(bool forceVerifyAll)
+    {
+        if (_isBusy) return;
+        IsBusy = true;
+        IsPaused = false;
+        UpdatePrimaryButtonLabel();
+        _downloadCts = new CancellationTokenSource();
+        var ct = _downloadCts.Token;
+
+        var progress = new Progress<DownloadProgressReport>(r =>
+        {
+            ProgressPercent = r.Percent;
+            StatusMessage = r.Phase;
+            ProgressDetailText = r.TotalFiles > 0 ? $"{r.FilesDone}/{r.TotalFiles} فایل  •  {r.CurrentFile}" : "";
+            ProgressSpeedText = r.BytesPerSecond > 0 ? $"{r.BytesPerSecond / 1048576.0:0.0} MB/s" : "";
+            ProgressEtaText = r.Eta.HasValue ? $"زمان باقی‌مانده: {r.Eta.Value:mm\\:ss}" : "";
+        });
+
+        try
+        {
+            if (_remoteManifest is null || forceVerifyAll)
+            {
+                StatusMessage = "در حال دریافت مانیفست امضاشده از سرور...";
+                (_remoteManifest, _) = await _api.GetSignedManifestAsync(GameId, ct);
+                LatestVersionText = $"v{_remoteManifest.Version}";
+            }
+
+            var missing = await _downloader.VerifyAndGetMissingFilesAsync(Settings.GameInstallDir, _remoteManifest, progress, ct);
+            if (missing.Count == 0)
+            {
+                Settings.InstalledGameVersion = _remoteManifest.Version;
+                _settingsStore.Save(Settings);
+                _hasGameUpdate = false;
+                ProgressPercent = 100;
+                StatusMessage = "تمام فایل‌های بازی سالم و به‌روز هستند!";
+                if (Settings.AutoBuildCachesAfterUpdate && _remoteManifest.RequiresCacheRebuild)
+                    await RebuildCachesAsync();
+                RefreshLocalGameState();
+                return;
+            }
+
+            var blockedFiles = new List<string>();
+            await _downloader.DownloadAndApplyAsync(
+                GameId, Settings.GameInstallDir, _remoteManifest, missing,
+                Settings.MaxConcurrentDownloads, Settings.BandwidthLimitBytesPerSec,
+                progress, path => { lock (blockedFiles) blockedFiles.Add(path); }, ct);
+
+            Settings.InstalledGameVersion = _remoteManifest.Version;
+            _settingsStore.Save(Settings);
+            _hasGameUpdate = false;
+            _hasResumableDownload = false;
+            OnPropertyChanged(nameof(ShowProgressBar));
+
+            // Immediately activate the CPU-optimal sh2perf.asi variant (SSE2 / AVX2 / AVX-512) after install/update
+            var effTierAfter = _hwService.ResolveEffectiveTier(Settings.SelectedCpuTier, Hardware);
+            GameConfigService.ApplyCpuVariantIfPresent(Settings.GameInstallDir, effTierAfter);
+
+            if (Settings.AutoBuildCachesAfterUpdate && _remoteManifest.RequiresCacheRebuild)
+                await RebuildCachesAsync();
+
+            if (blockedFiles.Count > 0)
+                ShowAvBlockedAlert(string.Join("، ", blockedFiles.Distinct()));
+            else
+                StatusMessage = $"نسخه v{_remoteManifest.Version} با موفقیت نصب/به‌روزرسانی شد!";
+
+            LoadGameConfigIntoUi();
+            RefreshLocalGameState();
+        }
+        catch (OperationCanceledException)
+        {
+            _hasResumableDownload = true;
+            OnPropertyChanged(nameof(ShowProgressBar));
+            StatusMessage = "دانلود متوقف شد — پیشرفت شما ذخیره شده است.";
+        }
+        catch (BlockedFileException bfe)
+        {
+            ShowAvBlockedAlert(bfe.FilePath);
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = CleanNetworkError(ex.Message);
+        }
+        finally
+        {
+            IsBusy = false;
+            ProgressSpeedText = "";
+            ProgressEtaText = "";
+            _downloadCts?.Dispose();
+            _downloadCts = null;
+            UpdatePrimaryButtonLabel();
+        }
+    }
+
+    private async Task RebuildCachesAsync()
+    {
+        StatusMessage = "در حال ساخت کش‌های شیدر و رابط کاربری روی سیستم شما...";
+        ProgressDetailText = "cache_builder.exe";
+        var ok = await _cacheService.BuildCachesAsync(Settings.GameInstallDir, line =>
+        {
+            Application.Current.Dispatcher.Invoke(() => ProgressDetailText = line);
+        }, CancellationToken.None);
+        StatusMessage = ok ? "کش‌های UI و شیدر با موفقیت ساخته شدند!" : "ساخت کش کامل نشد (بازی موقع اجرا می‌سازد).";
+    }
+
+    private async Task ApplyLauncherUpdateAsync()
+    {
+        if (_pendingLauncherUpdate is null) return;
+        StatusMessage = "در حال دانلود و نصب آپدیت لانچر...";
+        try
+        {
+            var started = await _launcherUpdater.DownloadAndApplyAsync();
+            if (started) Application.Current.Shutdown();
+            else { HasLauncherUpdate = false; StatusMessage = "لانچر در آخرین نسخه است."; }
+        }
+        catch (Exception ex) { StatusMessage = CleanNetworkError(ex.Message); }
+    }
+
+    private void ShowAvBlockedAlert(string filesText)
+    {
+        AvAlertDetails = $"فایل(های) زیر در دسترس نیستند یا توسط آنتی‌ویروس/Windows Security مسدود یا حذف شده‌اند:\n\n{filesText}\n\n" +
+                         $"لطفاً تاریخچه محافظت (Protection History) آنتی‌ویروس خود را بررسی کنید و اگر به فایل‌ها اطمینان دارید، مسیر پوشه بازی را به‌صورت دستی در آنتی‌ویروس خود استثنا کنید، سپس دکمه «بررسی و تعمیر» را بزنید.";
+        IsAvAlertOpen = true;
+    }
+
+    // --- Gallery / Compare ---
+    private void OpenLightbox(GalleryVm? item)
+    {
+        if (item == null || Gallery.Count == 0) return;
+        _lightboxIndex = Gallery.IndexOf(item);
+        if (_lightboxIndex < 0) _lightboxIndex = 0;
+        SelectedGalleryItem = item;
+        LightboxItem = item;
+        IsLightboxOpen = true;
+    }
+
+    private void StepLightbox(int delta)
+    {
+        if (Gallery.Count == 0 || _lightboxIndex < 0) return;
+        _lightboxIndex = (_lightboxIndex + delta + Gallery.Count) % Gallery.Count;
+        SelectedGalleryItem = Gallery[_lightboxIndex];
+        LightboxItem = Gallery[_lightboxIndex];
+    }
+
+    // --- Tickets ---
+    private async Task LoadTicketsAsync()
+    {
+        if (_session == null) return;
+        try
+        {
+            var list = await _api.GetMyTicketsAsync();
+            Tickets.Clear();
+            foreach (var t in list) Tickets.Add(t);
+        }
+        catch (Exception ex) { TicketFeedback = CleanNetworkError(ex.Message); }
+    }
+
+    private async Task OpenTicketAsync(long id)
+    {
+        try { SelectedTicket = await _api.GetTicketDetailAsync(id); }
+        catch (Exception ex) { TicketFeedback = CleanNetworkError(ex.Message); }
+    }
+
+    private void PickAttachment()
+    {
+        var dlg = new OpenFileDialog { Filter = "Images (*.png;*.jpg;*.jpeg;*.webp)|*.png;*.jpg;*.jpeg;*.webp" };
+        if (dlg.ShowDialog() == true) NewTicketAttachment = dlg.FileName;
+    }
+
+    private async Task SubmitTicketAsync()
+    {
+        TicketFeedback = "";
+        if (_session == null) { IsAuthOverlayOpen = true; return; }
+        if (NewTicketTitle.Trim().Length < 3 || NewTicketBody.Trim().Length < 5)
+        {
+            TicketFeedback = "لطفاً عنوان و متن کامل تیکت را وارد کنید.";
+            return;
+        }
+        string? sysInfo = AttachSystemLog
+            ? _hwService.BuildDiagnosticReport(Hardware, Settings.GameInstallDir, InstalledVersionText, LauncherUpdater.CurrentVersion)
+            : null;
+        var res = await _api.CreateTicketAsync(NewTicketTitle.Trim(), NewTicketCategory, NewTicketBody.Trim(), sysInfo, NewTicketAttachment);
+        if (!res.Ok) { TicketFeedback = CleanNetworkError(res.Error ?? "خطا در ثبت تیکت."); return; }
+        TicketFeedback = $"تیکت #{res.Id} با موفقیت ثبت شد.";
+        NewTicketTitle = ""; NewTicketBody = ""; NewTicketAttachment = "";
+        await LoadTicketsAsync();
+        await OpenTicketAsync(res.Id);
+    }
+
+    private async Task SendReplyAsync()
+    {
+        if (SelectedTicket == null || string.IsNullOrWhiteSpace(ReplyBody)) return;
+        var res = await _api.ReplyTicketAsync(SelectedTicket.Id, ReplyBody.Trim(), null);
+        if (!res.Ok) { TicketFeedback = CleanNetworkError(res.Error ?? "خطا در ارسال پاسخ."); return; }
+        ReplyBody = "";
+        await OpenTicketAsync(SelectedTicket.Id);
+    }
+
+    // --- Settings ---
+    private void BrowseInstallDir()
+    {
+        var dlg = new OpenFolderDialog { Title = "انتخاب پوشه نصب بازی Stronghold Legends" };
+        if (dlg.ShowDialog() == true)
+            SettingInstallDir = dlg.FolderName;
+    }
+
+    private void SaveSettings()
+    {
+        Settings.ServerBaseUrl = SettingServerUrl.Trim().TrimEnd('/');
+        Settings.GameInstallDir = SettingInstallDir.Trim();
+        Settings.MaxConcurrentDownloads = Math.Clamp(SettingConcurrency, 1, 8);
+        Settings.BandwidthLimitBytesPerSec = Math.Max(0, SettingBandwidthMbps) * 1024L * 1024L;
+        Settings.SelectedCpuTier = (CpuTier)Math.Clamp(SettingCpuTierIndex, 0, 3);
+        Settings.AutoBuildCachesAfterUpdate = SettingAutoCache;
+        Settings.RequireManifestSignature = SettingRequireSig;
+        Settings.ManifestPublicKeyBase64 = SettingPublicKey.Trim();
+        _settingsStore.Save(Settings);
+        _api.UpdateConfig(Settings, _session?.Token);
+
+        var effTier = _hwService.ResolveEffectiveTier(Settings.SelectedCpuTier, Hardware);
+        if (!string.IsNullOrWhiteSpace(Settings.GameInstallDir) && Directory.Exists(Settings.GameInstallDir))
+        {
+            _gameCfgService.Write(Settings.GameInstallDir, new GameConfigValues
+            {
+                Language = SettingPersianLang ? "fa" : "en",
+                ShowDxvkHud = SettingDxvkHud,
+                Difficulty = SettingDifficulty,
+                MultiplayerMode = SettingMpMode,
+                PeerIp = SettingPeerIp,
+                Port = SettingPort,
+                ConfiguredCpuTier = Settings.SelectedCpuTier
+            }, effTier);
+        }
+
+        RefreshLocalGameState();
+        SettingsSavedToast = "تنظیمات با موفقیت ذخیره شد.";
+    }
+}

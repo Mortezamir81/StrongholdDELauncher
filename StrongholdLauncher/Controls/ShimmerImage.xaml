@@ -1,0 +1,19 @@
+<UserControl x:Class="StrongholdLauncher.Controls.ShimmerImage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:StrongholdLauncher.Controls"
+             ClipToBounds="True">
+    <Grid Background="#0C111B">
+        <Image x:Name="Img"
+               Stretch="Uniform"
+               RenderOptions.BitmapScalingMode="HighQuality" />
+        <controls:ShimmerOverlay x:Name="Shimmer" Visibility="Collapsed" />
+        <TextBlock x:Name="ErrorTxt"
+                   Text="عدم بارگذاری تصویر"
+                   FontSize="12"
+                   Foreground="#64748B"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center"
+                   Visibility="Collapsed" />
+    </Grid>
+</UserControl>
