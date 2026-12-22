@@ -93,35 +93,16 @@ public partial class MainWindow : Window
             await Snap("compare_hud.png");
             _vm.SelectedComparison = _vm.Comparisons[1];
             await Snap("compare_after_switch.png");
-
-            _vm.Gallery.Clear();
-            _vm.Gallery.Add(new GalleryVm
-            {
-                Title = "دیوارهای قلعه و سپاهیان",
-                Category = "گرافیک",
-                Caption = "بازسازی کامل دیوارهای سنگی، درختان ضدسوسو (ATOC) و آبشارها",
-                ImageUrl = Path.Combine(mediaDir, "cmp3_wall_after.jpg"),
-                ThumbUrl = Path.Combine(mediaDir, "thumb_cmp3_wall.jpg")
-            });
-            for (int i = 2; i <= 8; i++)
-                _vm.Gallery.Add(new GalleryVm { Title = $"عکس {i}", Category = "تست", ImageUrl = Path.Combine(mediaDir, "cmp3_wall_after.jpg") });
-            _vm.SelectedGalleryItem = _vm.Gallery[0];
-            _vm.SelectedTabIndex = 2;
-            await Snap("gallery.png");
-
-            _vm.OpenLightboxCommand.Execute(_vm.Gallery[0]);
-            await Snap("lightbox.png");
-            _vm.IsLightboxOpen = false;
         }
 
         _vm.OpenInstallModal();
         await Snap("install_modal.png");
         _vm.IsInstallModalOpen = false;
 
-        _vm.SelectedTabIndex = 3;
+        _vm.SelectedTabIndex = 2;
         await Snap("about.png");
 
-        _vm.SelectedTabIndex = 4;
+        _vm.SelectedTabIndex = 3;
         _vm.Tickets.Clear();
         _vm.IsTicketsLoading = true;
         _vm.IsTicketDetailLoading = true;
@@ -166,7 +147,7 @@ public partial class MainWindow : Window
         });
         await Snap("tickets.png");
 
-        _vm.SelectedTabIndex = 5;
+        _vm.SelectedTabIndex = 4;
         await Snap("settings.png");
 
         _vm.SelectedTabIndex = 0;

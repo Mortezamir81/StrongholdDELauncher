@@ -53,14 +53,26 @@
                 </Border>
             </Grid>
 
-            <!-- Labels -->
-            <Border Background="#CC0B0F16" BorderBrush="#334155" BorderThickness="1" CornerRadius="6"
-                    Padding="11,4" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14" IsHitTestVisible="False">
-                <TextBlock x:Name="BeforeLbl" Text="نسخه اصلی" FontSize="12" FontWeight="SemiBold" Foreground="#CBD5E1" />
+            <!-- High-Contrast Eye-Catching Labels -->
+            <Border Background="#EB92400E" BorderBrush="#FBBF24" BorderThickness="1.2" CornerRadius="8"
+                    Padding="13,5" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="14" IsHitTestVisible="False">
+                <Border.Effect>
+                    <DropShadowEffect Color="#000000" BlurRadius="10" ShadowDepth="2" Opacity="0.55" />
+                </Border.Effect>
+                <TextBlock x:Name="BeforeLbl" Text="نسخه اصلی" FontSize="12.5" FontWeight="Bold" Foreground="#FFFBEB" />
             </Border>
-            <Border Background="#CC172554" BorderBrush="#3B82F6" BorderThickness="1" CornerRadius="6"
-                    Padding="11,4" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="14" IsHitTestVisible="False">
-                <TextBlock x:Name="AfterLbl" Text="بازسازی‌شده" FontSize="12" FontWeight="SemiBold" Foreground="#BAE6FD" />
+            <Border BorderBrush="#6EE7B7" BorderThickness="1.2" CornerRadius="8"
+                    Padding="13,5" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="14" IsHitTestVisible="False">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#F2047857" Offset="0" />
+                        <GradientStop Color="#F210B981" Offset="1" />
+                    </LinearGradientBrush>
+                </Border.Background>
+                <Border.Effect>
+                    <DropShadowEffect Color="#000000" BlurRadius="10" ShadowDepth="2" Opacity="0.55" />
+                </Border.Effect>
+                <TextBlock x:Name="AfterLbl" Text="بازسازی‌شده" FontSize="12.5" FontWeight="Bold" Foreground="#FFFFFF" />
             </Border>
 
             <!-- Glass Zoom Toolbar (bottom-right) -->

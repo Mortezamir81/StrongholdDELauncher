@@ -505,7 +505,7 @@ public sealed class MainViewModel : ObservableObject
     }
 
     // --- Properties ---
-    public int SelectedTabIndex { get => _selectedTabIndex; set { if (SetProperty(ref _selectedTabIndex, value) && value == 4 && _session != null) _ = LoadTicketsAsync(); } }
+    public int SelectedTabIndex { get => _selectedTabIndex; set { if (SetProperty(ref _selectedTabIndex, value) && value == 3 && _session != null) _ = LoadTicketsAsync(); } }
     public bool IsAuthOverlayOpen { get => _isAuthOverlayOpen; set => SetProperty(ref _isAuthOverlayOpen, value); }
     public bool IsLoginMode { get => !_isRegisterMode; set { if (value == _isRegisterMode) IsRegisterMode = !value; } }
     public bool IsRegisterMode
