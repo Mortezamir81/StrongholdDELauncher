@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:StrongholdLauncher.Controls"
         Title="Stronghold Legends — Definitive Remaster Launcher"
+        Icon="pack://application:,,,/Resources/app_icon.ico"
         Width="1260" Height="790"
         MinWidth="1060" MinHeight="680"
         WindowStartupLocation="CenterScreen"
@@ -42,11 +43,10 @@
                     </Grid.ColumnDefinitions>
 
                     <!-- Far-left Brand Header -->
-                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="18,0,0,0">
-                        <Border Width="26" Height="26" CornerRadius="7" Background="#162236" BorderBrush="#3B82F6" BorderThickness="1">
-                            <TextBlock Text="⚜" FontSize="13" Foreground="#93C5FD" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                        <TextBlock Text="STRONGHOLD LEGENDS" FontSize="12.5" FontWeight="Bold" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="10,0,0,0" />
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                        <Image Source="pack://application:,,,/Resources/app_icon.png" Width="28" Height="28"
+                               RenderOptions.BitmapScalingMode="HighQuality" VerticalAlignment="Center" />
+                        <TextBlock Text="STRONGHOLD LEGENDS" FontSize="12.5" FontWeight="Bold" Foreground="#E2E8F0" VerticalAlignment="Center" Margin="9,0,0,0" />
                     </StackPanel>
 
                     <!-- Center Status Pill -->
@@ -135,15 +135,8 @@
                     <DockPanel>
                         <!-- Brand Emblem -->
                         <StackPanel DockPanel.Dock="Top" Margin="4,0,4,24">
-                            <Border Width="52" Height="52" CornerRadius="14" BorderBrush="#3B82F6" BorderThickness="1.2" HorizontalAlignment="Left">
-                                <Border.Background>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                        <GradientStop Color="#172554" Offset="0" />
-                                        <GradientStop Color="#0F172A" Offset="1" />
-                                    </LinearGradientBrush>
-                                </Border.Background>
-                                <TextBlock Text="⚜" FontSize="25" Foreground="#93C5FD" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Border>
+                            <Image Source="pack://application:,,,/Resources/app_icon.png" Width="60" Height="60"
+                                   HorizontalAlignment="Left" RenderOptions.BitmapScalingMode="HighQuality" />
                             <TextBlock Text="نسخه بازسازی‌شده" FontSize="16" FontWeight="Bold" Foreground="#F8FAFC" Margin="0,12,0,2" />
                             <TextBlock Text="Definitive Remaster" FontSize="11.5" Foreground="{StaticResource TextDimBrush}" FlowDirection="LeftToRight" HorizontalAlignment="Left" />
                         </StackPanel>
@@ -1467,9 +1460,8 @@
                         Background="#111722" BorderBrush="#2D4366" BorderThickness="1.2" CornerRadius="16" Padding="26,22">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="705">
                         <StackPanel>
-                            <Border Width="42" Height="42" CornerRadius="12" Background="#172554" BorderBrush="#3B82F6" BorderThickness="1.2" HorizontalAlignment="Center" Margin="0,0,0,8">
-                                <TextBlock Text="⚜" FontSize="21" Foreground="#93C5FD" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Border>
+                            <Image Source="pack://application:,,,/Resources/app_icon.png" Width="54" Height="54"
+                                   HorizontalAlignment="Center" Margin="0,0,0,8" RenderOptions.BitmapScalingMode="HighQuality" />
                             <TextBlock Text="Stronghold Legends Launcher" FontSize="17" FontWeight="Bold" HorizontalAlignment="Center" FlowDirection="LeftToRight" />
                             <TextBlock Text="برای استفاده از دانلود، آپدیت و پشتیبانی یک‌بار وارد شوید." FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Center" Margin="0,3,0,14" />
 
