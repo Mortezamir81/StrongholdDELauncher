@@ -38,7 +38,16 @@ public sealed class ApiClient : IDisposable
             : new AuthenticationHeaderValue("Bearer", token);
     }
 
-    public string BaseUrl => _settings.ServerBaseUrl.TrimEnd('/');
+    public static string ResolveEffectiveBaseUrl(LauncherSettings s)
+    {
+#if DEBUG
+        if (s.UseLocalServerInDebug && !string.IsNullOrWhiteSpace(s.LocalServerBaseUrl))
+            return s.LocalServerBaseUrl.Trim().TrimEnd('/');
+#endif
+        return s.ServerBaseUrl.Trim().TrimEnd('/');
+    }
+
+    public string BaseUrl => ResolveEffectiveBaseUrl(_settings);
 
     public string BuildObjectUrl(string gameId, string objectPath)
     {

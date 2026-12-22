@@ -344,13 +344,19 @@
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
-                                                    <Button Grid.Column="0" Style="{StaticResource SecondaryButton}" Height="30" Padding="14,0" FontSize="11.5" Content="توقف دانلود" Command="{Binding PauseDownloadCommand}"
-                                                            Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
+                                                    <Button Grid.Column="0" Style="{StaticResource SecondaryButton}" Height="30" Padding="14,0" FontSize="11.5"
+                                                            Content="{Binding PauseButtonLabel}"
+                                                            IsEnabled="{Binding CanPauseDownload}"
+                                                            Command="{Binding PauseDownloadCommand}"
+                                                            Visibility="{Binding ShowPauseDownloadButton, Converter={StaticResource BoolToVis}}" />
                                                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0">
                                                         <TextBlock Text="{Binding ProgressSpeedText}" FontSize="12" Foreground="{StaticResource TextMutedBrush}" FlowDirection="LeftToRight" Margin="0,0,14,0" />
                                                         <TextBlock Text="{Binding ProgressEtaText}" FontSize="12" Foreground="{StaticResource TextMutedBrush}" />
                                                     </StackPanel>
-                                                    <TextBlock Grid.Column="2" Text="{Binding ProgressPercentText}" FontSize="12.5" FontWeight="Bold" Foreground="#60A5FA" FlowDirection="LeftToRight" VerticalAlignment="Center" />
+                                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding ProgressBytesText}" FontSize="12" Foreground="{StaticResource TextMutedBrush}" FlowDirection="LeftToRight" Margin="0,0,12,0" VerticalAlignment="Center" />
+                                                        <TextBlock Text="{Binding ProgressPercentText}" FontSize="12.5" FontWeight="Bold" Foreground="#60A5FA" FlowDirection="LeftToRight" VerticalAlignment="Center" />
+                                                    </StackPanel>
                                                 </Grid>
                                             </StackPanel>
                                         </StackPanel>
@@ -1190,6 +1196,16 @@
                                             </Grid>
                                             <TextBlock Text="آدرس سرور (HTTPS):" FontSize="12" Foreground="{StaticResource TextMutedBrush}" />
                                             <TextBox Style="{StaticResource DarkTextBox}" FlowDirection="LeftToRight" Text="{Binding SettingServerUrl}" Margin="0,6,0,14" />
+                                            <!-- DEBUG-only Local Server Override (completely hidden in Release builds!) -->
+                                            <Border Background="#1A160E" BorderBrush="#6B4F1D" BorderThickness="1" CornerRadius="10" Padding="14,11" Margin="0,0,0,14"
+                                                    Visibility="{Binding IsDevMode, Converter={StaticResource BoolToVis}}">
+                                                <StackPanel>
+                                                    <CheckBox Content="استفاده از سرور لوکال برای تست (فقط حالت Debug)" IsChecked="{Binding SettingUseLocalServer}" Foreground="#FDE68A" Margin="0,0,0,8" />
+                                                    <TextBlock Text="آدرس سرور لوکال:" FontSize="11.5" Foreground="#D4B878" Margin="0,0,0,5" />
+                                                    <TextBox Style="{StaticResource DarkTextBox}" FlowDirection="LeftToRight" Text="{Binding SettingLocalServerUrl}"
+                                                             IsEnabled="{Binding SettingUseLocalServer}" />
+                                                </StackPanel>
+                                            </Border>
                                             <Grid Margin="0,0,0,14">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
@@ -1197,7 +1213,7 @@
                                                     <ColumnDefinition Width="*" />
                                                 </Grid.ColumnDefinitions>
                                                 <StackPanel Grid.Column="0">
-                                                    <TextBlock Text="تعداد دانلود همزمان (1..8):" FontSize="12" Foreground="{StaticResource TextMutedBrush}" />
+                                                    <TextBlock Text="تعداد دانلود همزمان (1..16):" FontSize="12" Foreground="{StaticResource TextMutedBrush}" />
                                                     <TextBox Style="{StaticResource DarkTextBox}" FlowDirection="LeftToRight" Text="{Binding SettingConcurrency}" Margin="0,6,0,0" />
                                                 </StackPanel>
                                                 <StackPanel Grid.Column="2">
@@ -1205,7 +1221,9 @@
                                                     <TextBox Style="{StaticResource DarkTextBox}" FlowDirection="LeftToRight" Text="{Binding SettingBandwidthMbps}" Margin="0,6,0,0" />
                                                 </StackPanel>
                                             </Grid>
-                                            <CheckBox Content="ساخت خودکار کش‌های UI و شیدر (cache_builder.exe) پس از دانلود/آپدیت" IsChecked="{Binding SettingAutoCache}" Margin="0,0,0,10" />
+                                            <Border Background="#111C2E" BorderBrush="#26406E" BorderThickness="1" CornerRadius="9" Padding="12,9" Margin="0,0,0,10">
+                                                <TextBlock Text="نکته: ساخت کش‌های UI و شیدر (~۶.۴ GB) پس از دانلود/آپدیت به‌صورت خودکار و الزامی انجام می‌شود." FontSize="11.5" Foreground="#BAE6FD" TextWrapping="Wrap" />
+                                            </Border>
                                             <CheckBox Content="الزام امضای دیجیتال Ed25519 روی مانیفست بازی (توصیه امنیتی)" IsChecked="{Binding SettingRequireSig}" Margin="0,0,0,12" />
                                             <TextBlock Text="کلید عمومی Ed25519 (Base64):" FontSize="12" Foreground="{StaticResource TextMutedBrush}" />
                                             <TextBox Style="{StaticResource DarkTextBox}" FlowDirection="LeftToRight" Text="{Binding SettingPublicKey}" Margin="0,6,0,0" />
@@ -1363,7 +1381,9 @@
                             </StackPanel>
                         </Border>
 
-                        <CheckBox Content="ساخت خودکار کش‌های UI و شیدر بعد از نصب (~۶.۴ GB، بدون لگ اولیه)" IsChecked="{Binding InstallModalBuildCache}" Margin="0,0,0,22" />
+                        <Border Background="#101B2D" BorderBrush="#26406E" BorderThickness="1" CornerRadius="9" Padding="13,10" Margin="0,0,0,22">
+                            <TextBlock Text="نکته: پس از پایان دانلود، کش‌های UI و شیدر (~۶.۴ GB) به‌صورت خودکار و الزامی در پس‌زمینه ساخته می‌شوند تا بازی بدون لگ اولیه اجرا شود." FontSize="12" Foreground="#BAE6FD" TextWrapping="Wrap" />
+                        </Border>
 
                         <Grid>
                             <Grid.ColumnDefinitions>

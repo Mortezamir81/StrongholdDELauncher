@@ -186,6 +186,8 @@ public sealed class MainViewModel : ObservableObject
     // Game state & progress
     private string _primaryActionLabel = "دانلود و نصب بازی";
     private bool _isBusy;
+    private bool _isBuildingCaches;
+    private bool _isPausing;
     private bool _isPaused;
     private bool _hasResumableDownload;
     private bool _isGameInstalled;
@@ -193,6 +195,7 @@ public sealed class MainViewModel : ObservableObject
     private double _progressPercent;
     private string _progressSpeedText = "";
     private string _progressEtaText = "";
+    private string _progressBytesText = "";
     private string _progressDetailText = "";
     private string _heroImagePath = DefaultHeroPackUri;
     private string _installedVersionText = "نصب نشده";
@@ -254,6 +257,8 @@ public sealed class MainViewModel : ObservableObject
     // Settings bound to UI
     public LauncherSettings Settings { get; }
     private string _settingServerUrl;
+    private bool _settingUseLocalServer;
+    private string _settingLocalServerUrl;
     private string _settingInstallDir;
     private int _settingConcurrency;
     private int _settingBandwidthMbps;
@@ -345,6 +350,8 @@ public sealed class MainViewModel : ObservableObject
 
         // Populate settings bindings
         _settingServerUrl = Settings.ServerBaseUrl;
+        _settingUseLocalServer = Settings.UseLocalServerInDebug;
+        _settingLocalServerUrl = string.IsNullOrWhiteSpace(Settings.LocalServerBaseUrl) ? "http://localhost:10507" : Settings.LocalServerBaseUrl;
         _settingInstallDir = Settings.GameInstallDir;
         _installModalPath = Settings.GameInstallDir;
         _installModalBuildCache = Settings.AutoBuildCachesAfterUpdate;
@@ -559,16 +566,79 @@ public sealed class MainViewModel : ObservableObject
     public bool IsGuest => !IsAuthenticated;
     public string UserStatusLabel => IsAuthenticated ? "حساب فعال" : "حالت آفلاین";
     public bool IsServerOnline { get => _isServerOnline; set { if (SetProperty(ref _isServerOnline, value)) OnPropertyChanged(nameof(ServerStatusLabel)); } }
-    public string ServerStatusLabel => IsServerOnline ? "متصل" : "آفلاین";
+    public string ServerStatusLabel
+    {
+        get
+        {
+            var baseLabel = IsServerOnline ? "متصل" : "آفلاین";
+#if DEBUG
+            if (Settings.UseLocalServerInDebug)
+                return $"{baseLabel} (لوکال)";
+#endif
+            return baseLabel;
+        }
+    }
     public string StatusMessage { get => _statusMessage; set => SetProperty(ref _statusMessage, value); }
     public string BannerText { get => _bannerText; set => SetProperty(ref _bannerText, value); }
     public bool HasLauncherUpdate { get => _hasLauncherUpdate; set => SetProperty(ref _hasLauncherUpdate, value); }
     public string PrimaryActionLabel { get => _primaryActionLabel; set => SetProperty(ref _primaryActionLabel, value); }
-    public bool IsBusy { get => _isBusy; set { if (SetProperty(ref _isBusy, value)) OnPropertyChanged(nameof(ShowProgressBar)); } }
+    public bool IsBusy
+    {
+        get => _isBusy;
+        set
+        {
+            if (SetProperty(ref _isBusy, value))
+            {
+                OnPropertyChanged(nameof(ShowProgressBar));
+                OnPropertyChanged(nameof(ShowPauseDownloadButton));
+                OnPropertyChanged(nameof(CanPauseDownload));
+            }
+        }
+    }
+    public bool IsBuildingCaches
+    {
+        get => _isBuildingCaches;
+        set
+        {
+            if (SetProperty(ref _isBuildingCaches, value))
+            {
+                OnPropertyChanged(nameof(ShowProgressBar));
+                OnPropertyChanged(nameof(ShowPauseDownloadButton));
+                OnPropertyChanged(nameof(CanPauseDownload));
+            }
+        }
+    }
+    public bool IsPausing
+    {
+        get => _isPausing;
+        set
+        {
+            if (SetProperty(ref _isPausing, value))
+            {
+                OnPropertyChanged(nameof(CanPauseDownload));
+                OnPropertyChanged(nameof(PauseButtonLabel));
+            }
+        }
+    }
+    public bool ShowPauseDownloadButton => IsBusy && !IsBuildingCaches;
+    public bool CanPauseDownload => IsBusy && !IsBuildingCaches && !IsPausing;
+    public string PauseButtonLabel => IsPausing ? "در حال توقف..." : "توقف دانلود";
     public bool IsPaused { get => _isPaused; set { if (SetProperty(ref _isPaused, value)) OnPropertyChanged(nameof(ShowProgressBar)); } }
-    public bool ShowProgressBar => IsBusy || IsPaused || _hasResumableDownload;
-    public double ProgressPercent { get => _progressPercent; set { if (SetProperty(ref _progressPercent, value)) OnPropertyChanged(nameof(ProgressPercentText)); } }
+    public bool ShowProgressBar => IsBusy || IsBuildingCaches || IsPaused || (_hasResumableDownload && ProgressPercent > 0);
+    public double ProgressPercent
+    {
+        get => _progressPercent;
+        set
+        {
+            if (SetProperty(ref _progressPercent, value))
+            {
+                OnPropertyChanged(nameof(ProgressPercentText));
+                OnPropertyChanged(nameof(ShowProgressBar));
+            }
+        }
+    }
     public string ProgressPercentText => $"{ProgressPercent:0.0}%";
+    public string ProgressBytesText { get => _progressBytesText; set => SetProperty(ref _progressBytesText, value); }
     public string ProgressSpeedText { get => _progressSpeedText; set => SetProperty(ref _progressSpeedText, value); }
     public string ProgressEtaText { get => _progressEtaText; set => SetProperty(ref _progressEtaText, value); }
     public string ProgressDetailText { get => _progressDetailText; set => SetProperty(ref _progressDetailText, value); }
@@ -737,6 +807,8 @@ public sealed class MainViewModel : ObservableObject
 
     // Settings properties
     public string SettingServerUrl { get => _settingServerUrl; set => SetProperty(ref _settingServerUrl, value); }
+    public bool SettingUseLocalServer { get => _settingUseLocalServer; set => SetProperty(ref _settingUseLocalServer, value); }
+    public string SettingLocalServerUrl { get => _settingLocalServerUrl; set => SetProperty(ref _settingLocalServerUrl, value); }
     public string SettingInstallDir { get => _settingInstallDir; set => SetProperty(ref _settingInstallDir, value); }
     public int SettingConcurrency { get => _settingConcurrency; set => SetProperty(ref _settingConcurrency, value); }
     public int SettingBandwidthMbps { get => _settingBandwidthMbps; set => SetProperty(ref _settingBandwidthMbps, value); }
@@ -778,7 +850,7 @@ public sealed class MainViewModel : ObservableObject
     {
         var rawBytes = _remoteManifest?.TotalRawBytes > 0 ? _remoteManifest.TotalRawBytes : DefaultRawEstimateBytes;
         var compBytes = _remoteManifest?.TotalCompressedBytes > 0 ? _remoteManifest.TotalCompressedBytes : DefaultCompressedEstimateBytes;
-        var reqBytes = rawBytes + (InstallModalBuildCache ? LocalUiCacheEstimateBytes : 0) + SafetyHeadroomBytes;
+        var reqBytes = rawBytes + LocalUiCacheEstimateBytes + SafetyHeadroomBytes;
 
         InstallModalDownloadSize = $"{compBytes / 1073741824.0:0.0} GB";
         InstallModalRequiredSpace = $"{reqBytes / 1073741824.0:0.0} GB";
@@ -819,9 +891,9 @@ public sealed class MainViewModel : ObservableObject
         if (!InstallModalHasEnoughSpace) return;
 
         Settings.GameInstallDir = InstallModalPath.Trim();
-        Settings.AutoBuildCachesAfterUpdate = InstallModalBuildCache;
+        Settings.AutoBuildCachesAfterUpdate = true;
         SettingInstallDir = Settings.GameInstallDir;
-        SettingAutoCache = Settings.AutoBuildCachesAfterUpdate;
+        SettingAutoCache = true;
         _settingsStore.Save(Settings);
 
         IsInstallModalOpen = false;
@@ -908,11 +980,41 @@ public sealed class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(SettingPort));
     }
 
+    private static string FormatSize(long bytes)
+    {
+        if (bytes >= 1024L * 1024L * 1024L) return $"{bytes / 1073741824.0:0.00} GB";
+        if (bytes >= 1024L * 1024L) return $"{bytes / 1048576.0:0.0} MB";
+        if (bytes >= 1024L) return $"{bytes / 1024.0:0} KB";
+        return $"{bytes} B";
+    }
+
     private void RefreshLocalGameState()
     {
         var exePath = Path.Combine(Settings.GameInstallDir, "StrongholdLegends.exe");
         _isGameInstalled = File.Exists(exePath);
-        _hasResumableDownload = DownloadEngine.LoadResumeState(Settings.GameInstallDir) != null;
+        var resumeState = DownloadEngine.LoadResumeState(Settings.GameInstallDir);
+        _hasResumableDownload = resumeState != null;
+        if (resumeState != null && !_isBusy && !_isBuildingCaches)
+        {
+            if (resumeState.SavedTotalBytes > 0 && resumeState.SavedPercent > 0)
+            {
+                ProgressPercent = resumeState.SavedPercent;
+                ProgressBytesText = $"{FormatSize(resumeState.SavedDownloadedBytes)} / {FormatSize(resumeState.SavedTotalBytes)}";
+                ProgressDetailText = resumeState.SavedTotalFiles > 0
+                    ? $"{resumeState.SavedFilesDone}/{resumeState.SavedTotalFiles} فایل آماده است"
+                    : "آماده ادامه دانلود";
+            }
+            else
+            {
+                ProgressPercent = 0;
+                ProgressBytesText = "";
+                ProgressDetailText = "برای ادامه دانلود روی «ادامه دانلود» بزنید.";
+            }
+        }
+        else if (!_hasResumableDownload && !_isBusy && !_isBuildingCaches)
+        {
+            ProgressBytesText = "";
+        }
         OnPropertyChanged(nameof(ShowProgressBar));
         InstalledVersionText = _isGameInstalled
             ? (string.IsNullOrWhiteSpace(Settings.InstalledGameVersion) ? "نصب‌شده" : $"v{Settings.InstalledGameVersion}")
@@ -1087,9 +1189,12 @@ public sealed class MainViewModel : ObservableObject
 
     private void PauseDownload()
     {
-        IsPaused = true;
+        if (!IsBusy || IsBuildingCaches || IsPausing) return;
+        IsPausing = true;
+        ProgressSpeedText = "";
+        ProgressEtaText = "";
+        StatusMessage = "در حال توقف ایمن و ذخیره پیشرفت...";
         _downloadCts?.Cancel();
-        StatusMessage = "دانلود متوقف شد. هر زمان خواستید می‌توانید ادامه دهید.";
     }
 
     private async Task VerifyAndRepairAsync() => await StartDownloadOrUpdateAsync(forceVerifyAll: true);
@@ -1098,18 +1203,36 @@ public sealed class MainViewModel : ObservableObject
     {
         if (_isBusy) return;
         IsBusy = true;
+        IsPausing = false;
         IsPaused = false;
         UpdatePrimaryButtonLabel();
         _downloadCts = new CancellationTokenSource();
         var ct = _downloadCts.Token;
 
+        var wasResuming = _hasResumableDownload;
         var progress = new Progress<DownloadProgressReport>(r =>
         {
-            ProgressPercent = r.Percent;
-            StatusMessage = r.Phase;
-            ProgressDetailText = r.TotalFiles > 0 ? $"{r.FilesDone}/{r.TotalFiles} فایل  •  {r.CurrentFile}" : "";
-            ProgressSpeedText = r.BytesPerSecond > 0 ? $"{r.BytesPerSecond / 1048576.0:0.0} MB/s" : "";
-            ProgressEtaText = r.Eta.HasValue ? $"زمان باقی‌مانده: {r.Eta.Value:mm\\:ss}" : "";
+            if (ct.IsCancellationRequested || IsPausing) return;
+            if (r.IsByteProgress)
+            {
+                wasResuming = false;
+                ProgressPercent = r.Percent;
+                ProgressBytesText = r.TotalBytes > 0 ? $"{FormatSize(r.BytesDownloaded)} / {FormatSize(r.TotalBytes)}" : "";
+                StatusMessage = r.Phase;
+                ProgressDetailText = r.TotalFiles > 0 ? $"{r.FilesDone}/{r.TotalFiles} فایل  •  {r.CurrentFile}" : "";
+                ProgressSpeedText = r.BytesPerSecond > 0 ? $"{r.BytesPerSecond / 1048576.0:0.0} MB/s" : "";
+                ProgressEtaText = r.Eta.HasValue ? $"زمان باقی‌مانده: {r.Eta.Value:mm\\:ss}" : "";
+            }
+            else
+            {
+                // During verify phase before resuming, preserve the saved progress bar percentage!
+                if (!wasResuming || ProgressPercent <= 0)
+                    ProgressPercent = r.Percent;
+                StatusMessage = wasResuming ? "در حال بررسی فایل‌های دانلودشده برای ادامه..." : r.Phase;
+                ProgressDetailText = r.TotalFiles > 0 ? $"{r.FilesDone}/{r.TotalFiles} فایل  •  {r.CurrentFile}" : "";
+                ProgressSpeedText = "";
+                ProgressEtaText = "";
+            }
         });
 
         try
@@ -1121,27 +1244,37 @@ public sealed class MainViewModel : ObservableObject
                 LatestVersionText = $"v{_remoteManifest.Version}";
             }
 
-            var missing = await _downloader.VerifyAndGetMissingFilesAsync(Settings.GameInstallDir, _remoteManifest, progress, ct);
+            var installDir = Settings.GameInstallDir;
+            var manifest = _remoteManifest;
+            var maxConc = Settings.MaxConcurrentDownloads;
+            var bwLimit = Settings.BandwidthLimitBytesPerSec;
+
+            // Run completely off the WPF UI thread so Start/Pause NEVER freeze the window!
+            var missing = await Task.Run(
+                () => _downloader.VerifyAndGetMissingFilesAsync(installDir, manifest, progress, ct), ct);
+
             if (missing.Count == 0)
             {
-                Settings.InstalledGameVersion = _remoteManifest.Version;
+                Settings.InstalledGameVersion = manifest.Version;
                 _settingsStore.Save(Settings);
                 _hasGameUpdate = false;
                 ProgressPercent = 100;
                 StatusMessage = "تمام فایل‌های بازی سالم و به‌روز هستند!";
-                if (Settings.AutoBuildCachesAfterUpdate && _remoteManifest.RequiresCacheRebuild)
+                var needsUiCache = !File.Exists(Path.Combine(installDir, "uicache", "fastindex.dat"));
+                if (manifest.RequiresCacheRebuild || needsUiCache)
                     await RebuildCachesAsync();
                 RefreshLocalGameState();
                 return;
             }
 
             var blockedFiles = new List<string>();
-            await _downloader.DownloadAndApplyAsync(
-                GameId, Settings.GameInstallDir, _remoteManifest, missing,
-                Settings.MaxConcurrentDownloads, Settings.BandwidthLimitBytesPerSec,
-                progress, path => { lock (blockedFiles) blockedFiles.Add(path); }, ct);
+            await Task.Run(
+                () => _downloader.DownloadAndApplyAsync(
+                    GameId, installDir, manifest, missing,
+                    maxConc, bwLimit,
+                    progress, path => { lock (blockedFiles) blockedFiles.Add(path); }, ct), ct);
 
-            Settings.InstalledGameVersion = _remoteManifest.Version;
+            Settings.InstalledGameVersion = manifest.Version;
             _settingsStore.Save(Settings);
             _hasGameUpdate = false;
             _hasResumableDownload = false;
@@ -1149,15 +1282,16 @@ public sealed class MainViewModel : ObservableObject
 
             // Immediately activate the CPU-optimal sh2perf.asi variant (SSE2 / AVX2 / AVX-512) after install/update
             var effTierAfter = _hwService.ResolveEffectiveTier(Settings.SelectedCpuTier, Hardware);
-            GameConfigService.ApplyCpuVariantIfPresent(Settings.GameInstallDir, effTierAfter);
+            GameConfigService.ApplyCpuVariantIfPresent(installDir, effTierAfter);
 
-            if (Settings.AutoBuildCachesAfterUpdate && _remoteManifest.RequiresCacheRebuild)
+            var needsUiCacheAfter = !File.Exists(Path.Combine(installDir, "uicache", "fastindex.dat"));
+            if (manifest.RequiresCacheRebuild || needsUiCacheAfter)
                 await RebuildCachesAsync();
 
             if (blockedFiles.Count > 0)
                 ShowAvBlockedAlert(string.Join("، ", blockedFiles.Distinct()));
             else
-                StatusMessage = $"نسخه v{_remoteManifest.Version} با موفقیت نصب/به‌روزرسانی شد!";
+                StatusMessage = $"نسخه v{manifest.Version} با موفقیت نصب/به‌روزرسانی شد!";
 
             LoadGameConfigIntoUi();
             RefreshLocalGameState();
@@ -1165,6 +1299,7 @@ public sealed class MainViewModel : ObservableObject
         catch (OperationCanceledException)
         {
             _hasResumableDownload = true;
+            IsPaused = true;
             OnPropertyChanged(nameof(ShowProgressBar));
             StatusMessage = "دانلود متوقف شد — پیشرفت شما ذخیره شده است.";
         }
@@ -1174,10 +1309,13 @@ public sealed class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            _hasResumableDownload = Directory.Exists(Path.Combine(Settings.GameInstallDir, ".launcher_staging"));
+            OnPropertyChanged(nameof(ShowProgressBar));
             StatusMessage = CleanNetworkError(ex.Message);
         }
         finally
         {
+            IsPausing = false;
             IsBusy = false;
             ProgressSpeedText = "";
             ProgressEtaText = "";
@@ -1187,15 +1325,95 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
+    private static readonly Regex UiProgressRx = new(@"^\[UI \]\s*\((\d+)/(\d+)\)", RegexOptions.Compiled);
+    private static readonly Regex UiFoundRx = new(@"^\[UI \]\s*Found\s+(\d+)\s+image", RegexOptions.Compiled);
+
     private async Task RebuildCachesAsync()
     {
-        StatusMessage = "در حال ساخت کش‌های شیدر و رابط کاربری روی سیستم شما...";
-        ProgressDetailText = "cache_builder.exe";
-        var ok = await _cacheService.BuildCachesAsync(Settings.GameInstallDir, line =>
+        var ownsBusy = !IsBusy;
+        if (ownsBusy)
         {
-            Application.Current.Dispatcher.Invoke(() => ProgressDetailText = line);
-        }, CancellationToken.None);
-        StatusMessage = ok ? "کش‌های UI و شیدر با موفقیت ساخته شدند!" : "ساخت کش کامل نشد (بازی موقع اجرا می‌سازد).";
+            IsBusy = true;
+            UpdatePrimaryButtonLabel();
+        }
+        IsBuildingCaches = true;
+        ProgressPercent = 2;
+        ProgressBytesText = "";
+        ProgressSpeedText = "";
+        ProgressEtaText = "لطفاً منتظر بمانید — این مرحله در پس‌زمینه انجام می‌شود";
+        StatusMessage = "در حال ساخت کش‌های شیدر و رابط کاربری...";
+        ProgressDetailText = "آماده‌سازی ابزار ساخت کش...";
+
+        int shaderCount = 0;
+        int uiTotal = 0;
+        try
+        {
+            var ok = await _cacheService.BuildCachesAsync(Settings.GameInstallDir, line =>
+            {
+                Application.Current.Dispatcher.InvokeAsync(() =>
+                {
+                    if (line.StartsWith("[SHADERS]", StringComparison.Ordinal))
+                    {
+                        if (line.Contains("Done", StringComparison.OrdinalIgnoreCase))
+                        {
+                            ProgressPercent = Math.Max(ProgressPercent, 16);
+                            ProgressDetailText = "ساخت کش شیدرها تکمیل شد.";
+                        }
+                        else
+                        {
+                            ProgressPercent = Math.Max(ProgressPercent, 5);
+                            ProgressDetailText = "در حال کامپایل کش شیدرها...";
+                        }
+                    }
+                    else if (line.StartsWith("[FX ]", StringComparison.Ordinal))
+                    {
+                        shaderCount++;
+                        ProgressPercent = Math.Max(ProgressPercent, Math.Min(15, 5 + shaderCount * 0.12));
+                        ProgressDetailText = $"در حال کامپایل کش شیدرها ({shaderCount})...";
+                    }
+                    else if (UiFoundRx.Match(line) is { Success: true } fm && int.TryParse(fm.Groups[1].Value, out var tot))
+                    {
+                        uiTotal = tot;
+                        ProgressPercent = Math.Max(ProgressPercent, 18);
+                        ProgressDetailText = $"در حال بررسی {uiTotal} تصویر رابط کاربری...";
+                    }
+                    else if (UiProgressRx.Match(line) is { Success: true } pm &&
+                             int.TryParse(pm.Groups[1].Value, out var cur) &&
+                             int.TryParse(pm.Groups[2].Value, out var total) && total > 0)
+                    {
+                        ProgressPercent = Math.Clamp(18.0 + cur * 80.0 / total, 18, 98);
+                        ProgressDetailText = $"در حال ساخت کش رابط کاربری ({cur} از {total})...";
+                    }
+                    else if (line.Contains("fastindex.dat", StringComparison.OrdinalIgnoreCase))
+                    {
+                        ProgressPercent = 99;
+                        ProgressDetailText = "در حال نهایی‌سازی فهرست کش...";
+                    }
+                    else if (line.StartsWith("[UI ] Done", StringComparison.Ordinal))
+                    {
+                        ProgressPercent = 100;
+                        ProgressDetailText = "ساخت کش رابط کاربری تکمیل شد.";
+                    }
+                    else if (line.Contains("یافت نشد", StringComparison.Ordinal))
+                    {
+                        ProgressDetailText = line;
+                    }
+                });
+            }, CancellationToken.None);
+
+            ProgressPercent = ok ? 100 : ProgressPercent;
+            StatusMessage = ok ? "کش‌های UI و شیدر با موفقیت ساخته شدند!" : "ساخت کش کامل نشد (بازی موقع اجرا می‌سازد).";
+        }
+        finally
+        {
+            IsBuildingCaches = false;
+            ProgressEtaText = "";
+            if (ownsBusy)
+            {
+                IsBusy = false;
+                UpdatePrimaryButtonLabel();
+            }
+        }
     }
 
     private async Task ApplyLauncherUpdateAsync()
@@ -1362,16 +1580,24 @@ public sealed class MainViewModel : ObservableObject
 
     private void SaveSettings()
     {
+        var oldEffectiveUrl = _api.BaseUrl;
         Settings.ServerBaseUrl = SettingServerUrl.Trim().TrimEnd('/');
+#if DEBUG
+        Settings.UseLocalServerInDebug = SettingUseLocalServer;
+        Settings.LocalServerBaseUrl = string.IsNullOrWhiteSpace(SettingLocalServerUrl)
+            ? "http://localhost:10507"
+            : SettingLocalServerUrl.Trim().TrimEnd('/');
+#endif
         Settings.GameInstallDir = SettingInstallDir.Trim();
-        Settings.MaxConcurrentDownloads = Math.Clamp(SettingConcurrency, 1, 8);
+        Settings.MaxConcurrentDownloads = Math.Clamp(SettingConcurrency, 1, 16);
         Settings.BandwidthLimitBytesPerSec = Math.Max(0, SettingBandwidthMbps) * 1024L * 1024L;
         Settings.SelectedCpuTier = (CpuTier)Math.Clamp(SettingCpuTierIndex, 0, 3);
-        Settings.AutoBuildCachesAfterUpdate = SettingAutoCache;
+        Settings.AutoBuildCachesAfterUpdate = true;
         Settings.RequireManifestSignature = SettingRequireSig;
         Settings.ManifestPublicKeyBase64 = SettingPublicKey.Trim();
         _settingsStore.Save(Settings);
         _api.UpdateConfig(Settings, _session?.Token);
+        OnPropertyChanged(nameof(ServerStatusLabel));
 
         var effTier = _hwService.ResolveEffectiveTier(Settings.SelectedCpuTier, Hardware);
         if (!string.IsNullOrWhiteSpace(Settings.GameInstallDir) && Directory.Exists(Settings.GameInstallDir))
@@ -1389,6 +1615,11 @@ public sealed class MainViewModel : ObservableObject
         }
 
         RefreshLocalGameState();
-        SettingsSavedToast = "تنظیمات با موفقیت ذخیره شد.";
+        var serverChanged = !string.Equals(oldEffectiveUrl, _api.BaseUrl, StringComparison.OrdinalIgnoreCase);
+        SettingsSavedToast = serverChanged
+            ? $"تنظیمات ذخیره شد — در حال اتصال به {_api.BaseUrl}..."
+            : "تنظیمات با موفقیت ذخیره شد.";
+        if (serverChanged)
+            _ = InitializeOnlineAsync();
     }
 }

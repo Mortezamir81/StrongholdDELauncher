@@ -57,7 +57,7 @@ internal static class Program
 
               publish --source <gameDir> --out <serverGameRepoDir> --version <X.Y.Z>
                       [--prev <oldManifest.json>] [--notes <notes.txt>] [--key <release.private.key>]
-                      [--level <1..19>] [--include-shadercache] [--dry-run]
+                      [--cache-builder <cache_builder.exe>] [--level <1..19>] [--dry-run]
                   Compares game folder against previous manifest, compresses ONLY new/changed
                   files as content-addressed .zst objects, signs manifest with Ed25519, and
                   writes manifests/vX.Y.Z.json + latest.json + latest.sig.
@@ -127,10 +127,24 @@ internal static class Program
         long totalRaw = 0, totalComp = 0, patchComp = 0;
         bool cacheAffected = false;
 
+        int idx = 0;
         foreach (var (full, rel) in allFiles)
         {
-            var fi = new FileInfo(full);
-            var sha = await Hashing.ComputeSha256Async(full);
+            idx++;
+            if (idx % 1000 == 0 || idx == allFiles.Count)
+                Console.WriteLine($"  [{idx}/{allFiles.Count}] {rel}");
+
+            FileInfo fi;
+            string sha;
+            try
+            {
+                fi = new FileInfo(full);
+                sha = await Hashing.ComputeSha256Async(full);
+            }
+            catch (Exception ex)
+            {
+                return Error($"Cannot read '{rel}': {ex.Message}");
+            }
             var prefix = sha[..2];
             var objRel = $"{prefix}/{sha}.zst";
             var objFull = Path.Combine(objectsDir, prefix, $"{sha}.zst");
@@ -148,7 +162,14 @@ internal static class Program
             }
             else if (!dryRun)
             {
-                await ZstdHelper.CompressFileAsync(full, objFull, level);
+                try
+                {
+                    await ZstdHelper.CompressFileAsync(full, objFull, level);
+                }
+                catch (Exception ex)
+                {
+                    return Error($"Cannot compress '{rel}': {ex.Message}");
+                }
                 compSize = new FileInfo(objFull).Length;
             }
             else
@@ -171,25 +192,34 @@ internal static class Program
             });
         }
 
-        // Also check cache_builder.exe in _remaster/tools/ to bundle if not already in game root
+        // Also check --cache-builder or _remaster/tools/cache_builder.exe to bundle if not already in game root
         var newSet = new HashSet<string>(manifestFiles.Select(f => f.Path), StringComparer.OrdinalIgnoreCase);
-        var cbSrc = Path.Combine(sourceDir, "_remaster", "tools", "cache_builder.exe");
+        var cbSrc = opts.TryGetValue("cache-builder", out var cbOpt) && !string.IsNullOrWhiteSpace(cbOpt)
+            ? Path.GetFullPath(cbOpt)
+            : Path.Combine(sourceDir, "_remaster", "tools", "cache_builder.exe");
         if (File.Exists(cbSrc) && !newSet.Contains("cache_builder.exe"))
         {
             var fi = new FileInfo(cbSrc);
             var sha = await Hashing.ComputeSha256Async(cbSrc);
             var objRel = $"{sha[..2]}/{sha}.zst";
             var objFull = Path.Combine(objectsDir, sha[..2], $"{sha}.zst");
+            bool isNew = !prevMap.TryGetValue("cache_builder.exe", out var oldCb);
+            bool isChanged = !isNew && !string.Equals(oldCb!.Sha256, sha, StringComparison.OrdinalIgnoreCase);
+            if (isNew) added++;
+            else if (isChanged) changed++;
+            else unchanged++;
             long compSize = File.Exists(objFull) ? new FileInfo(objFull).Length : fi.Length;
             if (!File.Exists(objFull) && !dryRun)
             {
                 await ZstdHelper.CompressFileAsync(cbSrc, objFull, level);
                 compSize = new FileInfo(objFull).Length;
             }
+            if (isNew || isChanged) patchComp += compSize;
             manifestFiles.Add(new ManifestFile { Path = "cache_builder.exe", Size = fi.Length, Sha256 = sha, CompressedSize = compSize, ObjectPath = objRel, Compression = "zstd" });
             newSet.Add("cache_builder.exe");
             totalRaw += fi.Length;
             totalComp += compSize;
+            Console.WriteLine($"  [+] Bundled cache_builder.exe from {cbSrc}");
         }
 
         // Auto-bundle CPU SIMD variants under _remaster/cpu/*.bin (NOT root *.asi, which Mss32.dll auto-loads all at once!)
@@ -330,7 +360,7 @@ internal static class Program
         }
 
         if (top.Equals("_remaster", StringComparison.OrdinalIgnoreCase))
-            return parts.Length < 2 || !parts[1].Equals("originals", StringComparison.OrdinalIgnoreCase);
+            return parts.Length < 2 || (!parts[1].Equals("originals", StringComparison.OrdinalIgnoreCase) && !parts[1].Equals("cpu", StringComparison.OrdinalIgnoreCase));
 
         if (top.Equals("shadercache", StringComparison.OrdinalIgnoreCase))
             return !includeShaderCache;

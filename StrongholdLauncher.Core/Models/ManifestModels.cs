@@ -223,9 +223,11 @@ public sealed class HardwareProfile
 public sealed class LauncherSettings
 {
     public string ServerBaseUrl { get; set; } = "https://updater.alcatrack.ir";
+    public bool UseLocalServerInDebug { get; set; } = false;
+    public string LocalServerBaseUrl { get; set; } = "http://localhost:10507";
     public string GameInstallDir { get; set; } = string.Empty;
     public string InstalledGameVersion { get; set; } = string.Empty;
-    public int MaxConcurrentDownloads { get; set; } = 4;
+    public int MaxConcurrentDownloads { get; set; } = 8;
     public long BandwidthLimitBytesPerSec { get; set; } = 0; // 0 = unlimited
     public CpuTier SelectedCpuTier { get; set; } = CpuTier.Auto;
     public bool AutoBuildCachesAfterUpdate { get; set; } = true;
@@ -240,6 +242,11 @@ public sealed class DownloadResumeState
     public string InstallDir { get; set; } = string.Empty;
     public List<string> CompletedPaths { get; set; } = [];
     public Dictionary<string, long> PartialBytes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public long SavedDownloadedBytes { get; set; }
+    public long SavedTotalBytes { get; set; }
+    public int SavedFilesDone { get; set; }
+    public int SavedTotalFiles { get; set; }
+    public double SavedPercent { get; set; }
     public string UpdatedUtc { get; set; } = string.Empty;
 }
 

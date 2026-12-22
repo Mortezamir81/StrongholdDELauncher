@@ -33,6 +33,7 @@ public sealed class CacheService
             WorkingDirectory = cleanDir,
             UseShellExecute = false,
             CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
