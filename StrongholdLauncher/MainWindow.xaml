@@ -220,20 +220,43 @@
                     <!-- Optional Launcher Self-Update Banner -->
                     <Border Grid.Row="0" Margin="26,18,26,0" Padding="16,11" CornerRadius="11" Background="#12213A" BorderBrush="#3B82F6" BorderThickness="1"
                             Visibility="{Binding ShowOptionalLauncherBanner, Converter={StaticResource BoolToVis}}">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="8" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="8" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="{Binding BannerText}" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="#DBEAFE" />
-                            <Button Grid.Column="1" Content="مشاهده تغییرات" Style="{StaticResource SecondaryButton}" Height="34" Padding="13,0" FontSize="12" Command="{Binding ShowLauncherReleaseNotesCommand}" />
-                            <Button Grid.Column="3" Content="فعلاً نه" Style="{StaticResource SecondaryButton}" Height="34" Padding="13,0" FontSize="12" Command="{Binding DismissLauncherBannerCommand}" />
-                            <Button Grid.Column="5" Content="نصب آپدیت لانچر" Style="{StaticResource PrimaryButton}" Height="34" Padding="16,0" FontSize="12.5" Command="{Binding ApplyLauncherUpdateCommand}" />
-                        </Grid>
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="{Binding BannerText}" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="#DBEAFE" />
+                                <Button Grid.Column="1" Content="مشاهده تغییرات" Style="{StaticResource SecondaryButton}" Height="34" Padding="13,0" FontSize="12" Command="{Binding ShowLauncherReleaseNotesCommand}" />
+                                <Button Grid.Column="3" Content="فعلاً نه" Style="{StaticResource SecondaryButton}" Height="34" Padding="13,0" FontSize="12" Command="{Binding DismissLauncherBannerCommand}" />
+                                <Button Grid.Column="5" Content="{Binding LauncherUpdateButtonLabel}" Style="{StaticResource PrimaryButton}" Height="34" Padding="16,0" FontSize="12.5" Command="{Binding ApplyLauncherUpdateCommand}" />
+                            </Grid>
+                            <StackPanel Visibility="{Binding IsApplyingLauncherUpdate, Converter={StaticResource BoolToVis}}" Margin="0,11,0,1">
+                                <ProgressBar Style="{StaticResource SapphireProgressBar}" Height="8"
+                                             Value="{Binding LauncherUpdateProgressPercent, Mode=OneWay}"
+                                             Maximum="100"
+                                             IsIndeterminate="{Binding LauncherUpdateIsIndeterminate, Mode=OneWay}"
+                                             Margin="0,0,0,7" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding LauncherUpdateStageText}" FontSize="11.5" Foreground="#BAE6FD" Margin="0,0,12,0" />
+                                        <TextBlock Text="{Binding LauncherUpdateSpeedText}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" FlowDirection="LeftToRight" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding LauncherUpdateBytesText}" FontSize="11.5" Foreground="#CBD5E1" FlowDirection="LeftToRight" Margin="0,0,10,0" />
+                                        <TextBlock Text="{Binding LauncherUpdatePercentText}" FontSize="12" FontWeight="Bold" Foreground="#60A5FA" FlowDirection="LeftToRight" />
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </StackPanel>
                     </Border>
 
                     <TabControl x:Name="MainTabs" Grid.Row="1" SelectedIndex="{Binding SelectedTabIndex}" Background="Transparent" BorderThickness="0" Padding="0">
@@ -1936,8 +1959,8 @@
 
             <!-- GAME SETTINGS MODAL (Opened from ⚙ button on Home Action Bar) -->
             <Grid Grid.Row="1" Background="#D906090F" Visibility="{Binding IsGameSettingsModalOpen, Converter={StaticResource BoolToVis}}">
-                <Border Width="660" MaxHeight="680" VerticalAlignment="Center" HorizontalAlignment="Center"
-                        Background="#111722" BorderBrush="#2D4B7A" BorderThickness="1.2" CornerRadius="16" Padding="28,24">
+                <Border Width="660" MaxHeight="720" VerticalAlignment="Center" HorizontalAlignment="Center"
+                        Background="#111722" BorderBrush="#2D4B7A" BorderThickness="1.2" CornerRadius="16" Padding="26,20">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -1945,22 +1968,22 @@
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <Grid Grid.Row="0" Margin="0,0,0,16">
+                        <Grid Grid.Row="0" Margin="0,0,0,12">
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Text="تنظیمات بازی" FontSize="19" FontWeight="Bold" Foreground="#F8FAFC" />
-                                <TextBlock Text="تنظیمات مستقیم روی sh2perf.ini و dxvk.conf ذخیره و اعمال می‌شوند." FontSize="12" Foreground="{StaticResource TextMutedBrush}" Margin="0,4,0,0" />
+                                <TextBlock Text="تنظیمات مستقیم روی sh2perf.ini و dxvk.conf ذخیره و اعمال می‌شوند." FontSize="12" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0" />
                             </StackPanel>
                             <Button Style="{StaticResource ChromeBtn}" Width="34" Height="34" Content="✕" HorizontalAlignment="Right" VerticalAlignment="Top" Command="{Binding CloseGameSettingsModalCommand}" />
                         </Grid>
 
-                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,4,0" Margin="0,0,0,16">
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,4,0" Margin="0,0,0,14">
                             <StackPanel>
                                 <!-- Language & HUD -->
-                                <Border Background="#0B1018" BorderBrush="#233046" BorderThickness="1" CornerRadius="11" Padding="16,14" Margin="0,0,0,12">
+                                <Border Background="#0B1018" BorderBrush="#233046" BorderThickness="1" CornerRadius="11" Padding="16,12" Margin="0,0,0,10">
                                     <StackPanel>
-                                        <TextBlock Text="زبان و نمایش" FontSize="13.5" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,10" />
+                                        <TextBlock Text="زبان و نمایش" FontSize="13.5" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,8" />
                                         <TextBlock Text="زبان بازی:" FontSize="12" Foreground="{StaticResource TextMutedBrush}" />
-                                        <ComboBox Height="40" SelectedIndex="{Binding SettingLanguageIndex}" Margin="0,6,0,12">
+                                        <ComboBox Height="38" SelectedIndex="{Binding SettingLanguageIndex}" Margin="0,5,0,10">
                                             <ComboBoxItem Content="فارسی (RTL با فونت Vazirmatn)" />
                                             <ComboBoxItem Content="English (انگلیسی)" />
                                         </ComboBox>
@@ -1969,7 +1992,7 @@
                                 </Border>
 
                                 <!-- CPU & AI -->
-                                <Border Background="#0B1018" BorderBrush="#233046" BorderThickness="1" CornerRadius="11" Padding="16,14" Margin="0,0,0,12">
+                                <Border Background="#0B1018" BorderBrush="#233046" BorderThickness="1" CornerRadius="11" Padding="16,12" Margin="0,0,0,10">
                                     <StackPanel>
                                         <Grid Margin="0,0,0,10">
                                             <TextBlock Text="پردازنده و هوش مصنوعی" FontSize="13.5" FontWeight="Bold" Foreground="#93C5FD" VerticalAlignment="Center" />
@@ -2131,6 +2154,33 @@
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="#0B1018" BorderBrush="#233E68" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,0,0,14"
+                                Visibility="{Binding IsApplyingLauncherUpdate, Converter={StaticResource BoolToVis}}">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="{Binding LauncherUpdateStageText}" FontSize="12" FontWeight="SemiBold" Foreground="#BAE6FD" />
+                                    <TextBlock Grid.Column="1" Text="{Binding LauncherUpdatePercentText}" FontSize="12.5" FontWeight="Bold" Foreground="#60A5FA" FlowDirection="LeftToRight" />
+                                </Grid>
+                                <ProgressBar Style="{StaticResource SapphireProgressBar}" Height="9"
+                                             Value="{Binding LauncherUpdateProgressPercent, Mode=OneWay}"
+                                             Maximum="100"
+                                             IsIndeterminate="{Binding LauncherUpdateIsIndeterminate, Mode=OneWay}"
+                                             Margin="0,0,0,8" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="{Binding LauncherUpdateSpeedText}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" FlowDirection="LeftToRight" HorizontalAlignment="Left" />
+                                    <TextBlock Grid.Column="1" Text="{Binding LauncherUpdateBytesText}" FontSize="11.5" Foreground="#E2E8F0" FlowDirection="LeftToRight" />
+                                </Grid>
                             </StackPanel>
                         </Border>
 

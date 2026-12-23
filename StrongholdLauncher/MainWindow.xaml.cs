@@ -155,6 +155,28 @@ public partial class MainWindow : Window
         await Snap("game_settings_modal.png");
         _vm.IsGameSettingsModalOpen = false;
 
+#if DEBUG
+        _vm.SelectedTabIndex = 0;
+        _vm.SetSimulatedLauncherUpdateState(
+            mandatory: false,
+            stage: "در حال دانلود آپدیت لانچر...",
+            downloaded: 1_488_978,
+            total: 2_977_956,
+            bytesPerSec: 1_363_148);
+        await Snap("launcher_update_banner.png");
+
+        _vm.SetSimulatedLauncherUpdateState(
+            mandatory: true,
+            stage: "در حال دانلود آپدیت لانچر...",
+            downloaded: 2_285_895,
+            total: 2_977_956,
+            bytesPerSec: 1_572_864);
+        await Snap("launcher_update_modal.png");
+        _vm.IsApplyingLauncherUpdate = false;
+        _vm.HasLauncherUpdate = false;
+        _vm.IsLauncherUpdateMandatory = false;
+#endif
+
         _vm.SelectedTabIndex = 0;
         _vm.IsRegisterMode = false;
         _vm.IsAuthOverlayOpen = true;

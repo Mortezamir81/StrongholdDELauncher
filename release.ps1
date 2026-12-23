@@ -7,6 +7,8 @@
     [string]$NotesFile = "",
     [switch]$NoBump,
     [switch]$NoPackZip,
+    [switch]$FullZip,
+    [string]$BaseDir = "",
     [switch]$NoOpen
 )
 
@@ -206,25 +208,90 @@ function Publish-LauncherUpdate {
     if ($isMand) { $cliArgs += "--mandatory" }
     if (-not [string]::IsNullOrWhiteSpace($minVer)) { $cliArgs += @("--min-version", $minVer) }
 
+    $prevHostedDir = if (-not [string]::IsNullOrWhiteSpace($BaseDir) -and (Test-Path -LiteralPath $BaseDir)) {
+        $BaseDir
+    } else {
+        Join-Path $ApiRootDir "HostedUpdates\strongholdlauncher\Launcher Core"
+    }
+    $prevHashes = @{}
+    if (Test-Path -LiteralPath $prevHostedDir) {
+        Write-Host "[..] Snapshotting previous launcher hashes from $prevHostedDir..." -ForegroundColor DarkCyan
+        foreach ($pf in (Get-ChildItem -LiteralPath $prevHostedDir -Recurse -File)) {
+            $rel = $pf.FullName.Substring($prevHostedDir.Length).TrimStart('\', '/') -replace '\\', '/'
+            $prevHashes[$rel] = (Get-FileHash -LiteralPath $pf.FullName -Algorithm SHA256).Hash
+        }
+        Write-Host "[OK] Baseline contains $($prevHashes.Count) file(s) for delta packaging." -ForegroundColor DarkGray
+    }
+
     Write-Host "[..] Packing launcher update into AppUpdaterApi..." -ForegroundColor Cyan
     & $PublisherExe @cliArgs | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "pack-launcher failed." }
 
-    # Build a single drag-and-drop server upload ZIP containing HostedUpdates\strongholdlauncher + updates\strongholdlauncher
-    $uploadZip = Join-Path $DistDir "server_upload_launcher_v${ver}.zip"
-    if (Test-Path $uploadZip) { Remove-Item $uploadZip -Force }
+    $newHostedDir = Join-Path $ApiRootDir "HostedUpdates\strongholdlauncher\Launcher Core"
+    $uploadZip = Join-Path $DistDir "server_upload_launcher_delta_v${ver}.zip"
     if (-not $NoPackZip) {
-        Write-Host "[..] Creating 1-file server upload ZIP..." -ForegroundColor Cyan
-        $tmpPack = Join-Path $DistDir "_tmp_srv_launcher"
-        if (Test-Path $tmpPack) { Remove-Item $tmpPack -Recurse -Force }
-        New-Item -ItemType Directory -Path "$tmpPack\HostedUpdates\strongholdlauncher" -Force | Out-Null
-        New-Item -ItemType Directory -Path "$tmpPack\updates\strongholdlauncher" -Force | Out-Null
-        Copy-Item "$ApiRootDir\HostedUpdates\strongholdlauncher\*" "$tmpPack\HostedUpdates\strongholdlauncher" -Recurse -Force
-        Copy-Item "$ApiRootDir\updates\strongholdlauncher\*" "$tmpPack\updates\strongholdlauncher" -Recurse -Force
-        [System.IO.Compression.ZipFile]::CreateFromDirectory($tmpPack, $uploadZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
-        Remove-Item $tmpPack -Recurse -Force
-        $umb = [Math]::Round((Get-Item $uploadZip).Length / 1MB, 1)
-        Write-Host "[OK] Server upload ZIP ready ($umb MB): $uploadZip" -ForegroundColor Green
+        if ($prevHashes.Count -gt 0 -and -not $FullZip) {
+            if (Test-Path $uploadZip) { Remove-Item $uploadZip -Force }
+            Write-Host "[..] Creating TINY delta server upload ZIP (changed files only)..." -ForegroundColor Cyan
+            $tmpPack = Join-Path $DistDir "_tmp_srv_launcher_delta"
+            if (Test-Path $tmpPack) { Remove-Item $tmpPack -Recurse -Force }
+            New-Item -ItemType Directory -Path "$tmpPack\HostedUpdates\strongholdlauncher\Launcher Core" -Force | Out-Null
+            New-Item -ItemType Directory -Path "$tmpPack\updates\strongholdlauncher\Launcher Core" -Force | Out-Null
+
+            $changedFiles = 0
+            $deletedFiles = @()
+            $newRelSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            foreach ($nf in (Get-ChildItem -LiteralPath $newHostedDir -Recurse -File)) {
+                $rel = $nf.FullName.Substring($newHostedDir.Length).TrimStart('\', '/') -replace '\\', '/'
+                [void]$newRelSet.Add($rel)
+                $hash = (Get-FileHash -LiteralPath $nf.FullName -Algorithm SHA256).Hash
+                if (-not $prevHashes.ContainsKey($rel) -or $prevHashes[$rel] -ne $hash) {
+                    $dst = Join-Path "$tmpPack\HostedUpdates\strongholdlauncher\Launcher Core" ($rel -replace '/', '\')
+                    $dstDir = Split-Path -Parent $dst
+                    if (-not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
+                    Copy-Item -LiteralPath $nf.FullName -Destination $dst -Force
+                    $changedFiles++
+                    Write-Host "  [~] $rel ($([Math]::Round($nf.Length / 1KB, 1)) KB)" -ForegroundColor Yellow
+                }
+            }
+            foreach ($oldKey in $prevHashes.Keys) {
+                if (-not $newRelSet.Contains($oldKey)) { $deletedFiles += $oldKey }
+            }
+            if ($deletedFiles.Count -gt 0) {
+                Write-Host "[WARN] $($deletedFiles.Count) file(s) removed since baseline; remove manually on server if needed:" -ForegroundColor Yellow
+                foreach ($dk in $deletedFiles) { Write-Host "  [-] $dk" -ForegroundColor DarkYellow }
+            }
+
+            # Copy only the new version JSON + project-config.json
+            $vJson = Join-Path $ApiRootDir "updates\strongholdlauncher\Launcher Core\v${ver}.json"
+            if (Test-Path -LiteralPath $vJson) {
+                Copy-Item -LiteralPath $vJson -Destination "$tmpPack\updates\strongholdlauncher\Launcher Core\v${ver}.json" -Force
+            }
+            $pCfg = Join-Path $ApiRootDir "updates\strongholdlauncher\project-config.json"
+            if (Test-Path -LiteralPath $pCfg) {
+                Copy-Item -LiteralPath $pCfg -Destination "$tmpPack\updates\strongholdlauncher\project-config.json" -Force
+            }
+
+            [System.IO.Compression.ZipFile]::CreateFromDirectory($tmpPack, $uploadZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+            Remove-Item $tmpPack -Recurse -Force
+            $ukb = [Math]::Round((Get-Item $uploadZip).Length / 1KB, 1)
+            $umb = [Math]::Round((Get-Item $uploadZip).Length / 1MB, 2)
+            Write-Host "[OK] Delta server upload ZIP ready ($changedFiles changed file(s), $ukb KB / $umb MB): $uploadZip" -ForegroundColor Green
+        } else {
+            $uploadZip = Join-Path $DistDir "server_upload_launcher_v${ver}.zip"
+            if (Test-Path $uploadZip) { Remove-Item $uploadZip -Force }
+            Write-Host "[..] Creating FULL 1-file server upload ZIP..." -ForegroundColor Cyan
+            $tmpPack = Join-Path $DistDir "_tmp_srv_launcher"
+            if (Test-Path $tmpPack) { Remove-Item $tmpPack -Recurse -Force }
+            New-Item -ItemType Directory -Path "$tmpPack\HostedUpdates\strongholdlauncher" -Force | Out-Null
+            New-Item -ItemType Directory -Path "$tmpPack\updates\strongholdlauncher" -Force | Out-Null
+            Copy-Item "$ApiRootDir\HostedUpdates\strongholdlauncher\*" "$tmpPack\HostedUpdates\strongholdlauncher" -Recurse -Force
+            Copy-Item "$ApiRootDir\updates\strongholdlauncher\*" "$tmpPack\updates\strongholdlauncher" -Recurse -Force
+            [System.IO.Compression.ZipFile]::CreateFromDirectory($tmpPack, $uploadZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+            Remove-Item $tmpPack -Recurse -Force
+            $umb = [Math]::Round((Get-Item $uploadZip).Length / 1MB, 1)
+            Write-Host "[OK] FULL server upload ZIP ready ($umb MB): $uploadZip" -ForegroundColor Green
+        }
     }
 
     Remove-Item $stageDir -Recurse -Force -ErrorAction SilentlyContinue

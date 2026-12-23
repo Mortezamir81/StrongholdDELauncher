@@ -154,6 +154,11 @@ public sealed class MainViewModel : ObservableObject
     private bool _isApplyingLauncherUpdate;
     private string _launcherUpdateError = "";
     private string _launcherUpdateVersion = "";
+    private string _launcherUpdateStageText = "";
+    private double _launcherUpdateProgressPercent;
+    private bool _launcherUpdateIsIndeterminate;
+    private string _launcherUpdateBytesText = "";
+    private string _launcherUpdateSpeedText = "";
     private LauncherUpdateInfo? _pendingLauncherUpdate;
     public ObservableCollection<string> LauncherUpdateNotes { get; } = [];
 
@@ -425,7 +430,7 @@ public sealed class MainViewModel : ObservableObject
         VerifyRepairCommand = new AsyncRelayCommand(VerifyAndRepairAsync, () => !_isBusy);
         RebuildCachesCommand = new AsyncRelayCommand(RebuildCachesAsync, () => !_isBusy && _isGameInstalled);
         ApplyLauncherUpdateCommand = new AsyncRelayCommand(ApplyLauncherUpdateAsync, () => !_isApplyingLauncherUpdate);
-        DismissLauncherBannerCommand = new RelayCommand(() => { _launcherBannerDismissed = true; OnPropertyChanged(nameof(ShowOptionalLauncherBanner)); });
+        DismissLauncherBannerCommand = new RelayCommand(() => { _launcherBannerDismissed = true; OnPropertyChanged(nameof(ShowOptionalLauncherBanner)); }, () => !_isApplyingLauncherUpdate);
         ShowLauncherReleaseNotesCommand = new RelayCommand(OpenLauncherReleaseNotes);
         ShowGameReleaseNotesCommand = new RelayCommand(OpenGameReleaseNotes);
         CloseReleaseNotesModalCommand = new RelayCommand(() => IsReleaseNotesModalOpen = false);
@@ -670,12 +675,35 @@ public sealed class MainViewModel : ObservableObject
             {
                 OnPropertyChanged(nameof(LauncherUpdateButtonLabel));
                 ApplyLauncherUpdateCommand.RaiseCanExecuteChanged();
+                DismissLauncherBannerCommand.RaiseCanExecuteChanged();
             }
         }
     }
     public string LauncherUpdateButtonLabel => IsApplyingLauncherUpdate ? "در حال دانلود و نصب..." : "دانلود و نصب آپدیت";
     public string LauncherUpdateError { get => _launcherUpdateError; set => SetProperty(ref _launcherUpdateError, value); }
     public string LauncherUpdateVersion { get => _launcherUpdateVersion; set => SetProperty(ref _launcherUpdateVersion, value); }
+    public string LauncherUpdateStageText { get => _launcherUpdateStageText; set => SetProperty(ref _launcherUpdateStageText, value); }
+    public double LauncherUpdateProgressPercent
+    {
+        get => _launcherUpdateProgressPercent;
+        set
+        {
+            if (SetProperty(ref _launcherUpdateProgressPercent, value))
+                OnPropertyChanged(nameof(LauncherUpdatePercentText));
+        }
+    }
+    public string LauncherUpdatePercentText => LauncherUpdateIsIndeterminate ? "" : $"{LauncherUpdateProgressPercent:0.0}%";
+    public bool LauncherUpdateIsIndeterminate
+    {
+        get => _launcherUpdateIsIndeterminate;
+        set
+        {
+            if (SetProperty(ref _launcherUpdateIsIndeterminate, value))
+                OnPropertyChanged(nameof(LauncherUpdatePercentText));
+        }
+    }
+    public string LauncherUpdateBytesText { get => _launcherUpdateBytesText; set => SetProperty(ref _launcherUpdateBytesText, value); }
+    public string LauncherUpdateSpeedText { get => _launcherUpdateSpeedText; set => SetProperty(ref _launcherUpdateSpeedText, value); }
     public bool HasOptionalGameUpdate => _hasGameUpdate && !_hasMandatoryGameUpdate && !_isBusy && !_hasResumableDownload;
     public bool HasMandatoryGameUpdate
     {
@@ -1709,15 +1737,65 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
+    private static string FormatPreciseSize(long bytes)
+    {
+        if (bytes >= 1024L * 1024L * 1024L) return $"{bytes / 1073741824.0:0.00} GB";
+        if (bytes >= 1024L * 1024L) return $"{bytes / 1048576.0:0.00} MB";
+        if (bytes >= 1024L) return $"{bytes / 1024.0:0.0} KB";
+        return $"{bytes} B";
+    }
+
+    private void ApplyLauncherProgress(LauncherUpdateProgress p)
+    {
+        LauncherUpdateStageText = p.StageText;
+        LauncherUpdateIsIndeterminate = p.IsIndeterminate;
+        LauncherUpdateProgressPercent = p.Percent;
+        if (p.TotalBytes.HasValue && p.TotalBytes.Value > 0)
+            LauncherUpdateBytesText = $"{FormatPreciseSize(p.BytesDownloaded)} / {FormatPreciseSize(p.TotalBytes.Value)}";
+        else if (p.BytesDownloaded > 0)
+            LauncherUpdateBytesText = FormatPreciseSize(p.BytesDownloaded);
+        else
+            LauncherUpdateBytesText = "";
+        LauncherUpdateSpeedText = p.BytesPerSecond > 1024
+            ? $"{FormatSize((long)p.BytesPerSecond)}/s"
+            : "";
+    }
+
+#if DEBUG
+    public void SetSimulatedLauncherUpdateState(bool mandatory, string stage, long downloaded, long total, double bytesPerSec)
+    {
+        _launcherBannerDismissed = false;
+        LauncherUpdateVersion = "v1.0.2";
+        BannerText = "نسخه جدید لانچر (v1.0.2) آماده دانلود و نصب است!";
+        LauncherUpdateNotes.Clear();
+        LauncherUpdateNotes.Add("دریافت و اعمال خودکار آدرس سرور آنلاین بازی بدون نیاز به تنظیم دستی");
+        LauncherUpdateNotes.Add("نمایش حجم کل، مقدار دانلودشده، درصد و سرعت هنگام آپدیت لانچر");
+        IsLauncherUpdateMandatory = mandatory;
+        HasLauncherUpdate = true;
+        LauncherUpdateError = "";
+        IsApplyingLauncherUpdate = true;
+        ApplyLauncherProgress(new LauncherUpdateProgress(
+            stage, downloaded, total, bytesPerSec,
+            total > 0 ? Math.Clamp(downloaded * 100.0 / total, 0, 100) : 0,
+            total <= 0));
+    }
+#endif
+
     private async Task ApplyLauncherUpdateAsync()
     {
         if (_pendingLauncherUpdate is null || _isApplyingLauncherUpdate) return;
         IsApplyingLauncherUpdate = true;
         LauncherUpdateError = "";
+        LauncherUpdateStageText = "در حال آماده‌سازی آپدیت لانچر...";
+        LauncherUpdateIsIndeterminate = true;
+        LauncherUpdateProgressPercent = 0;
+        LauncherUpdateBytesText = "";
+        LauncherUpdateSpeedText = "";
         StatusMessage = "در حال دانلود و نصب آپدیت لانچر...";
         try
         {
-            var started = await _launcherUpdater.DownloadAndApplyAsync();
+            var progress = new Progress<LauncherUpdateProgress>(ApplyLauncherProgress);
+            var started = await _launcherUpdater.DownloadAndApplyAsync(progress);
             if (started) Application.Current.Shutdown();
             else
             {
@@ -1735,6 +1813,10 @@ public sealed class MainViewModel : ObservableObject
         finally
         {
             IsApplyingLauncherUpdate = false;
+            LauncherUpdateIsIndeterminate = false;
+            LauncherUpdateStageText = "";
+            LauncherUpdateBytesText = "";
+            LauncherUpdateSpeedText = "";
         }
     }
 

@@ -11,6 +11,14 @@ namespace StrongholdLauncher.Services;
 
 public sealed record LauncherUpdateInfo(string LatestVersion, List<string> ReleaseNotes, bool HasUpdate, bool IsMandatory = false);
 
+public sealed record LauncherUpdateProgress(
+    string StageText,
+    long BytesDownloaded,
+    long? TotalBytes,
+    double BytesPerSecond,
+    double Percent,
+    bool IsIndeterminate);
+
 /// <summary>
 /// Connects directly to H:\Projects\AppUpdaterApi for self-updating the launcher itself.
 /// </summary>
@@ -51,8 +59,10 @@ public sealed class LauncherUpdater
         catch { return null; }
     }
 
-    public async Task<bool> DownloadAndApplyAsync(CancellationToken ct = default)
+    public async Task<bool> DownloadAndApplyAsync(IProgress<LauncherUpdateProgress>? progress = null, CancellationToken ct = default)
     {
+        progress?.Report(new LauncherUpdateProgress("در حال بررسی فایل‌های فعلی لانچر...", 0, null, 0, 0, true));
+
         var appDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
         var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in Directory.GetFiles(appDir, "*.*", SearchOption.AllDirectories))
@@ -64,18 +74,66 @@ public sealed class LauncherUpdater
             hashes[rel] = await Hashing.ComputeSha256Async(file, ct).ConfigureAwait(false);
         }
 
+        progress?.Report(new LauncherUpdateProgress("در حال دریافت اطلاعات و حجم آپدیت از سرور...", 0, null, 0, 0, true));
+
         var req = new { ItemName = CoreItemName, CurrentVersion, FileHashes = hashes };
-        using var resp = await _api.Http.PostAsJsonAsync($"{_api.BaseUrl}/api/updates/{ProjectName}/download-diff", req, ct).ConfigureAwait(false);
+        using var httpReq = new HttpRequestMessage(HttpMethod.Post, $"{_api.BaseUrl}/api/updates/{ProjectName}/download-diff")
+        {
+            Content = JsonContent.Create(req)
+        };
+        using var resp = await _api.Http.SendAsync(httpReq, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         if (resp.StatusCode == System.Net.HttpStatusCode.NoContent) return false;
         resp.EnsureSuccessStatusCode();
+
+        var totalBytes = resp.Content.Headers.ContentLength;
+        if (totalBytes is <= 0) totalBytes = null;
 
         var stage = Path.Combine(LocalSettingsStore.AppDataDir, "self_update");
         if (Directory.Exists(stage)) Directory.Delete(stage, true);
         Directory.CreateDirectory(stage);
         var zipPath = Path.Combine(stage, "patch.zip");
+
+        progress?.Report(new LauncherUpdateProgress("در حال دانلود آپدیت لانچر...", 0, totalBytes, 0, 0, totalBytes is null));
+
+        var sw = Stopwatch.StartNew();
+        long downloaded = 0;
+        long lastReportMs = -100;
+        long lastBytesSample = 0;
+        long lastTimeSampleMs = 0;
+        double smoothSpeed = 0;
+
         await using (var net = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
         await using (var fs = File.Create(zipPath))
-            await net.CopyToAsync(fs, ct).ConfigureAwait(false);
+        {
+            var buffer = new byte[64 * 1024];
+            while (true)
+            {
+                var read = await net.ReadAsync(buffer, ct).ConfigureAwait(false);
+                if (read <= 0) break;
+                await fs.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                downloaded += read;
+
+                var nowMs = sw.ElapsedMilliseconds;
+                if (nowMs - lastReportMs >= 80)
+                {
+                    var dtMs = Math.Max(1, nowMs - lastTimeSampleMs);
+                    var instSpeed = (downloaded - lastBytesSample) * 1000.0 / dtMs;
+                    smoothSpeed = smoothSpeed <= 0 ? instSpeed : (smoothSpeed * 0.65 + instSpeed * 0.35);
+                    lastBytesSample = downloaded;
+                    lastTimeSampleMs = nowMs;
+                    lastReportMs = nowMs;
+
+                    var pct = totalBytes.HasValue
+                        ? Math.Clamp(downloaded * 100.0 / totalBytes.Value, 0, 100)
+                        : 0;
+                    progress?.Report(new LauncherUpdateProgress("در حال دانلود آپدیت لانچر...", downloaded, totalBytes, smoothSpeed, pct, !totalBytes.HasValue));
+                }
+            }
+        }
+
+        var finalTotal = totalBytes ?? downloaded;
+        var avgSpeed = sw.Elapsed.TotalSeconds > 0.05 ? downloaded / sw.Elapsed.TotalSeconds : smoothSpeed;
+        progress?.Report(new LauncherUpdateProgress("در حال استخراج و آماده‌سازی نصب...", downloaded, finalTotal, avgSpeed, 100, false));
 
         var extractDir = Path.Combine(stage, "files");
         Directory.CreateDirectory(extractDir);
