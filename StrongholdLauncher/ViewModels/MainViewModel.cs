@@ -294,6 +294,7 @@ public sealed class MainViewModel : ObservableObject
     private string _settingMpMode = "direct";
     private string _settingPeerIp = "";
     private int _settingPort = 27055;
+    private bool _settingUseCustomRelayOverride;
     private string _settingRelayServer = "";
     private string _settingRelayProto = "auto";
     private int _settingRelayTcpPort = 0;
@@ -1011,6 +1012,16 @@ public sealed class MainViewModel : ObservableObject
     public string SettingMpMode { get => _settingMpMode; set => SetProperty(ref _settingMpMode, value); }
     public string SettingPeerIp { get => _settingPeerIp; set => SetProperty(ref _settingPeerIp, value); }
     public int SettingPort { get => _settingPort; set => SetProperty(ref _settingPort, value); }
+    public bool SettingUseCustomRelayOverride
+    {
+        get => _settingUseCustomRelayOverride;
+        set
+        {
+            if (SetProperty(ref _settingUseCustomRelayOverride, value))
+                OnPropertyChanged(nameof(IsRemoteRelayAutoManaged));
+        }
+    }
+    public bool IsRemoteRelayAutoManaged => !SettingUseCustomRelayOverride;
     public string SettingRelayServer { get => _settingRelayServer; set => SetProperty(ref _settingRelayServer, value); }
     public string SettingRelayProto { get => _settingRelayProto; set => SetProperty(ref _settingRelayProto, value); }
     public int SettingRelayTcpPort { get => _settingRelayTcpPort; set => SetProperty(ref _settingRelayTcpPort, value); }
@@ -1166,6 +1177,7 @@ public sealed class MainViewModel : ObservableObject
         _settingMpMode = cfg.MultiplayerMode;
         _settingPeerIp = cfg.PeerIp;
         _settingPort = cfg.Port;
+        _settingUseCustomRelayOverride = Settings.UseCustomRelayOverride;
         _settingRelayServer = cfg.RelayServer;
         _settingRelayProto = cfg.RelayProto;
         _settingRelayTcpPort = cfg.RelayTcpPort;
@@ -1178,6 +1190,8 @@ public sealed class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(SettingMpMode));
         OnPropertyChanged(nameof(SettingPeerIp));
         OnPropertyChanged(nameof(SettingPort));
+        OnPropertyChanged(nameof(SettingUseCustomRelayOverride));
+        OnPropertyChanged(nameof(IsRemoteRelayAutoManaged));
         OnPropertyChanged(nameof(SettingRelayServer));
         OnPropertyChanged(nameof(SettingRelayProto));
         OnPropertyChanged(nameof(SettingRelayTcpPort));
@@ -1380,6 +1394,32 @@ public sealed class MainViewModel : ObservableObject
                 AfterLabel = cp.AfterLabel
             });
         SelectedComparison = Comparisons.FirstOrDefault();
+
+        if (c.Multiplayer != null && !string.IsNullOrWhiteSpace(c.Multiplayer.RelayServer))
+        {
+            Settings.CachedRemoteRelay = c.Multiplayer;
+            _settingsStore.Save(Settings);
+            SyncRemoteRelayIfAuto();
+        }
+    }
+
+    private void SyncRemoteRelayIfAuto()
+    {
+        if (Settings.UseCustomRelayOverride || Settings.CachedRemoteRelay is null) return;
+        if (string.IsNullOrWhiteSpace(Settings.CachedRemoteRelay.RelayServer)) return;
+        if (GameConfigService.ApplyRemoteRelay(Settings.GameInstallDir, Settings.CachedRemoteRelay))
+        {
+            _settingRelayServer = Settings.CachedRemoteRelay.RelayServer.Trim();
+            _settingRelayProto = Settings.CachedRemoteRelay.RelayProto;
+            _settingRelayTcpPort = Settings.CachedRemoteRelay.RelayTcpPort;
+            _settingRelayRoom = Settings.CachedRemoteRelay.RelayRoom ?? "";
+            _settingRelayKey = Settings.CachedRemoteRelay.RelayKey ?? "";
+            OnPropertyChanged(nameof(SettingRelayServer));
+            OnPropertyChanged(nameof(SettingRelayProto));
+            OnPropertyChanged(nameof(SettingRelayTcpPort));
+            OnPropertyChanged(nameof(SettingRelayRoom));
+            OnPropertyChanged(nameof(SettingRelayKey));
+        }
     }
 
     // --- Game Launch / Download / Update / Verify ---
@@ -1419,6 +1459,7 @@ public sealed class MainViewModel : ObservableObject
         {
             var effTier = _hwService.ResolveEffectiveTier(Settings.SelectedCpuTier, Hardware);
             GameConfigService.ApplyCpuVariantIfPresent(Settings.GameInstallDir, effTier);
+            SyncRemoteRelayIfAuto();
             Process.Start(new ProcessStartInfo
             {
                 FileName = exePath,
@@ -1856,6 +1897,7 @@ public sealed class MainViewModel : ObservableObject
     private void SaveGameSettingsModal()
     {
         Settings.SelectedCpuTier = (CpuTier)Math.Clamp(SettingCpuTierIndex, 0, 3);
+        Settings.UseCustomRelayOverride = SettingUseCustomRelayOverride;
         _settingsStore.Save(Settings);
 
         var effTier = _hwService.ResolveEffectiveTier(Settings.SelectedCpuTier, Hardware);
@@ -1868,6 +1910,8 @@ public sealed class MainViewModel : ObservableObject
 
         if (!string.IsNullOrWhiteSpace(Settings.GameInstallDir) && Directory.Exists(Settings.GameInstallDir))
         {
+            var useRemote = !Settings.UseCustomRelayOverride && Settings.CachedRemoteRelay != null &&
+                            !string.IsNullOrWhiteSpace(Settings.CachedRemoteRelay.RelayServer);
             _gameCfgService.Write(Settings.GameInstallDir, new GameConfigValues
             {
                 Language = SettingPersianLang ? "fa" : "en",
@@ -1876,11 +1920,11 @@ public sealed class MainViewModel : ObservableObject
                 MultiplayerMode = SettingMpMode,
                 PeerIp = SettingPeerIp,
                 Port = SettingPort,
-                RelayServer = SettingRelayServer,
-                RelayProto = SettingRelayProto,
-                RelayTcpPort = SettingRelayTcpPort,
-                RelayRoom = SettingRelayRoom,
-                RelayKey = SettingRelayKey,
+                RelayServer = useRemote ? Settings.CachedRemoteRelay!.RelayServer : SettingRelayServer,
+                RelayProto = useRemote ? Settings.CachedRemoteRelay!.RelayProto : SettingRelayProto,
+                RelayTcpPort = useRemote ? Settings.CachedRemoteRelay!.RelayTcpPort : SettingRelayTcpPort,
+                RelayRoom = useRemote ? (Settings.CachedRemoteRelay!.RelayRoom ?? "") : SettingRelayRoom,
+                RelayKey = useRemote ? (Settings.CachedRemoteRelay!.RelayKey ?? "") : SettingRelayKey,
                 ConfiguredCpuTier = Settings.SelectedCpuTier
             }, effTier);
         }

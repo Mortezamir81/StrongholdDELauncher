@@ -2030,45 +2030,58 @@
 
                                         <Border Height="1" Background="#1E2B40" Margin="0,14,0,12" />
 
-                                        <TextBlock Text="سرور رله اختصاصی (اتصال بدون VPN روی اینترنت محدود)" FontSize="12.5" FontWeight="SemiBold" Foreground="#7DD3FC" Margin="0,0,0,8" />
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="12" />
-                                                <ColumnDefinition Width="115" />
-                                                <ColumnDefinition Width="12" />
-                                                <ColumnDefinition Width="125" />
-                                            </Grid.ColumnDefinitions>
-                                            <StackPanel Grid.Column="0">
-                                                <TextBlock Text="آدرس سرور رله (IP:Port):" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" />
-                                                <TextBox Style="{StaticResource DarkTextBox}" Height="38" FlowDirection="LeftToRight" Text="{Binding SettingRelayServer}" Margin="0,5,0,0" ToolTip="مثال: 185.10.20.30:27055 (خالی = خاموش)" />
+                                        <Border Background="#0E2119" BorderBrush="#1F6F4A" BorderThickness="1" CornerRadius="9" Padding="12,9" Margin="0,0,0,10"
+                                                Visibility="{Binding IsRemoteRelayAutoManaged, Converter={StaticResource BoolToVis}}">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Ellipse Width="8" Height="8" Fill="#22C55E" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                                <TextBlock Text="سرور آنلاین بازی به‌صورت خودکار تنظیم می‌شود — هیچ تنظیمی لازم نیست (هاست بسازید و دوستتون جوین شود)."
+                                                           FontSize="11.5" Foreground="#BBF7D0" TextWrapping="Wrap" />
                                             </StackPanel>
-                                            <StackPanel Grid.Column="2">
-                                                <TextBlock Text="پروتکل رله:" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" />
-                                                <ComboBox Height="38" ItemsSource="{Binding RelayProtos}" SelectedItem="{Binding SettingRelayProto}" Margin="0,5,0,0" />
-                                            </StackPanel>
-                                            <StackPanel Grid.Column="4">
-                                                <TextBlock Text="پورت TCP (0=مشابه):" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" />
-                                                <TextBox Style="{StaticResource DarkTextBox}" Height="38" FlowDirection="LeftToRight" Text="{Binding SettingRelayTcpPort}" Margin="0,5,0,0" />
-                                            </StackPanel>
-                                        </Grid>
-                                        <Grid Margin="0,10,0,0">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="12" />
-                                                <ColumnDefinition Width="*" />
-                                            </Grid.ColumnDefinitions>
-                                            <StackPanel Grid.Column="0">
-                                                <TextBlock Text="نام اتاق (اختیاری):" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" />
-                                                <TextBox Style="{StaticResource DarkTextBox}" Height="38" FlowDirection="LeftToRight" Text="{Binding SettingRelayRoom}" Margin="0,5,0,0" ToolTip="هر دو بازیکن باید یک نام اتاق بزنند" />
-                                            </StackPanel>
-                                            <StackPanel Grid.Column="2">
-                                                <TextBlock Text="کلید اتصال سرور (اختیاری):" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" />
-                                                <TextBox Style="{StaticResource DarkTextBox}" Height="38" FlowDirection="LeftToRight" Text="{Binding SettingRelayKey}" Margin="0,5,0,0" ToolTip="فقط اگر سرور با --key اجرا شده باشد" />
-                                            </StackPanel>
-                                        </Grid>
-                                        <TextBlock Text="در حالت auto ابتدا UDP تست می‌شود و اگر اپراتور اینترنت UDP را بسته باشد، خودکار روی TCP متصل می‌شود."
-                                                   FontSize="10.5" Foreground="{StaticResource TextDimBrush}" TextWrapping="Wrap" Margin="0,8,0,0" />
+                                        </Border>
+
+                                        <CheckBox Content="تنظیم دستی سرور رله (پیشرفته — در حالت عادی خاموش بگذارید)"
+                                                  IsChecked="{Binding SettingUseCustomRelayOverride}" Margin="0,0,0,8" />
+
+                                        <StackPanel Visibility="{Binding SettingUseCustomRelayOverride, Converter={StaticResource BoolToVis}}">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="12" />
+                                                    <ColumnDefinition Width="115" />
+                                                    <ColumnDefinition Width="12" />
+                                                    <ColumnDefinition Width="125" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0">
+                                                    <TextBlock Text="آدرس سرور رله (IP:Port):" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" />
+                                                    <TextBox Style="{StaticResource DarkTextBox}" Height="38" FlowDirection="LeftToRight" Text="{Binding SettingRelayServer}" Margin="0,5,0,0" ToolTip="مثال: 185.10.20.30:27055 (خالی = خاموش)" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2">
+                                                    <TextBlock Text="پروتکل رله:" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" />
+                                                    <ComboBox Height="38" ItemsSource="{Binding RelayProtos}" SelectedItem="{Binding SettingRelayProto}" Margin="0,5,0,0" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="4">
+                                                    <TextBlock Text="پورت TCP (0=مشابه):" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" />
+                                                    <TextBox Style="{StaticResource DarkTextBox}" Height="38" FlowDirection="LeftToRight" Text="{Binding SettingRelayTcpPort}" Margin="0,5,0,0" />
+                                                </StackPanel>
+                                            </Grid>
+                                            <Grid Margin="0,10,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="12" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0">
+                                                    <TextBlock Text="نام اتاق (اختیاری):" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" />
+                                                    <TextBox Style="{StaticResource DarkTextBox}" Height="38" FlowDirection="LeftToRight" Text="{Binding SettingRelayRoom}" Margin="0,5,0,0" ToolTip="هر دو بازیکن باید یک نام اتاق بزنند" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2">
+                                                    <TextBlock Text="کلید اتصال سرور (اختیاری):" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" />
+                                                    <TextBox Style="{StaticResource DarkTextBox}" Height="38" FlowDirection="LeftToRight" Text="{Binding SettingRelayKey}" Margin="0,5,0,0" ToolTip="فقط اگر سرور با --key اجرا شده باشد" />
+                                                </StackPanel>
+                                            </Grid>
+                                            <TextBlock Text="در حالت auto ابتدا UDP تست می‌شود و اگر اپراتور اینترنت UDP را بسته باشد، خودکار روی TCP متصل می‌شود."
+                                                       FontSize="10.5" Foreground="{StaticResource TextDimBrush}" TextWrapping="Wrap" Margin="0,8,0,0" />
+                                        </StackPanel>
                                     </StackPanel>
                                 </Border>
                             </StackPanel>

@@ -113,6 +113,36 @@ public sealed class GameConfigService
         }
     }
 
+    public static bool ApplyRemoteRelay(string gameDir, MultiplayerConfigDto remote)
+    {
+        if (string.IsNullOrWhiteSpace(gameDir) || !Directory.Exists(gameDir)) return false;
+        if (string.IsNullOrWhiteSpace(remote.RelayServer)) return false;
+
+        var iniPath = Path.Combine(gameDir, "sh2perf.ini");
+        if (!File.Exists(iniPath)) return false;
+
+        var text = File.ReadAllText(iniPath);
+        var normProto = remote.RelayProto?.Trim().ToLowerInvariant() switch
+        {
+            "udp" => "udp",
+            "tcp" => "tcp",
+            _ => "auto"
+        };
+        var curMode = GetIniValue(text, "multiplayer", "mode");
+        var updated = text;
+        if (string.IsNullOrWhiteSpace(curMode))
+            updated = SetIniValue(updated, "multiplayer", "mode", "direct");
+        updated = SetIniValue(updated, "multiplayer", "relay", remote.RelayServer.Trim());
+        updated = SetIniValue(updated, "multiplayer", "relay_proto", normProto);
+        updated = SetIniValue(updated, "multiplayer", "relay_tcp_port", Math.Clamp(remote.RelayTcpPort, 0, 65535).ToString());
+        updated = SetIniValue(updated, "multiplayer", "relay_room", (remote.RelayRoom ?? string.Empty).Trim());
+        updated = SetIniValue(updated, "multiplayer", "relay_key", (remote.RelayKey ?? string.Empty).Trim());
+
+        if (updated == text) return false;
+        File.WriteAllText(iniPath, updated, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        return true;
+    }
+
     public static bool ApplyCpuVariantIfPresent(string gameDir, CpuTier effectiveTier)
     {
         // Stored under _remaster\cpu\*.bin (NOT root *.asi) so Miles Sound System (Mss32.dll) never loads all 3 at once!

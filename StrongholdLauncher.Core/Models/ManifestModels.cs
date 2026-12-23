@@ -108,6 +108,28 @@ public sealed class GameContentDto
 
     [JsonPropertyName("changelog")]
     public List<ChangelogEntry> Changelog { get; set; } = [];
+
+    /// <summary>Optional live relay configuration pushed dynamically to all launchers without requiring a game update.</summary>
+    [JsonPropertyName("multiplayer")]
+    public MultiplayerConfigDto? Multiplayer { get; set; }
+}
+
+public sealed class MultiplayerConfigDto
+{
+    [JsonPropertyName("relayServer")]
+    public string RelayServer { get; set; } = string.Empty;
+
+    [JsonPropertyName("relayProto")]
+    public string RelayProto { get; set; } = "auto";
+
+    [JsonPropertyName("relayTcpPort")]
+    public int RelayTcpPort { get; set; } = 0;
+
+    [JsonPropertyName("relayRoom")]
+    public string RelayRoom { get; set; } = string.Empty;
+
+    [JsonPropertyName("relayKey")]
+    public string RelayKey { get; set; } = string.Empty;
 }
 
 public sealed class FeatureItem
@@ -242,6 +264,9 @@ public sealed class LauncherSettings
     public bool AllowInsecureLocalhostDev { get; set; } = false;
     public bool RequireManifestSignature { get; set; } = true;
     public string ManifestPublicKeyBase64 { get; set; } = "7puNcV0hVMi/LRbr5+J1QBT6IQsRJyOmrjJ6q3hGFgk=";
+    /// <summary>When false (default), the launcher automatically keeps relay settings synced from the server's content.json.</summary>
+    public bool UseCustomRelayOverride { get; set; } = false;
+    public MultiplayerConfigDto? CachedRemoteRelay { get; set; }
 }
 
 public sealed class DownloadResumeState
