@@ -294,9 +294,15 @@ public sealed class MainViewModel : ObservableObject
     private string _settingMpMode = "direct";
     private string _settingPeerIp = "";
     private int _settingPort = 27055;
+    private string _settingRelayServer = "";
+    private string _settingRelayProto = "auto";
+    private int _settingRelayTcpPort = 0;
+    private string _settingRelayRoom = "";
+    private string _settingRelayKey = "";
     private string _settingsSavedToast = "";
     public string[] Difficulties { get; } = ["Easy", "Normal", "Hard", "Brutal", "Nightmare"];
     public string[] MpModes { get; } = ["direct", "steam_boost", "off"];
+    public string[] RelayProtos { get; } = ["auto", "udp", "tcp"];
 
     // Commands
     public AsyncRelayCommand PrimaryActionCommand { get; }
@@ -1005,6 +1011,11 @@ public sealed class MainViewModel : ObservableObject
     public string SettingMpMode { get => _settingMpMode; set => SetProperty(ref _settingMpMode, value); }
     public string SettingPeerIp { get => _settingPeerIp; set => SetProperty(ref _settingPeerIp, value); }
     public int SettingPort { get => _settingPort; set => SetProperty(ref _settingPort, value); }
+    public string SettingRelayServer { get => _settingRelayServer; set => SetProperty(ref _settingRelayServer, value); }
+    public string SettingRelayProto { get => _settingRelayProto; set => SetProperty(ref _settingRelayProto, value); }
+    public int SettingRelayTcpPort { get => _settingRelayTcpPort; set => SetProperty(ref _settingRelayTcpPort, value); }
+    public string SettingRelayRoom { get => _settingRelayRoom; set => SetProperty(ref _settingRelayRoom, value); }
+    public string SettingRelayKey { get => _settingRelayKey; set => SetProperty(ref _settingRelayKey, value); }
     public string SettingsSavedToast { get => _settingsSavedToast; set => SetProperty(ref _settingsSavedToast, value); }
 
     // --- Install Modal Logic ---
@@ -1155,6 +1166,11 @@ public sealed class MainViewModel : ObservableObject
         _settingMpMode = cfg.MultiplayerMode;
         _settingPeerIp = cfg.PeerIp;
         _settingPort = cfg.Port;
+        _settingRelayServer = cfg.RelayServer;
+        _settingRelayProto = cfg.RelayProto;
+        _settingRelayTcpPort = cfg.RelayTcpPort;
+        _settingRelayRoom = cfg.RelayRoom;
+        _settingRelayKey = cfg.RelayKey;
         OnPropertyChanged(nameof(SettingPersianLang));
         OnPropertyChanged(nameof(SettingLanguageIndex));
         OnPropertyChanged(nameof(SettingDxvkHud));
@@ -1162,6 +1178,11 @@ public sealed class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(SettingMpMode));
         OnPropertyChanged(nameof(SettingPeerIp));
         OnPropertyChanged(nameof(SettingPort));
+        OnPropertyChanged(nameof(SettingRelayServer));
+        OnPropertyChanged(nameof(SettingRelayProto));
+        OnPropertyChanged(nameof(SettingRelayTcpPort));
+        OnPropertyChanged(nameof(SettingRelayRoom));
+        OnPropertyChanged(nameof(SettingRelayKey));
     }
 
     private static string FormatSize(long bytes)
@@ -1855,6 +1876,11 @@ public sealed class MainViewModel : ObservableObject
                 MultiplayerMode = SettingMpMode,
                 PeerIp = SettingPeerIp,
                 Port = SettingPort,
+                RelayServer = SettingRelayServer,
+                RelayProto = SettingRelayProto,
+                RelayTcpPort = SettingRelayTcpPort,
+                RelayRoom = SettingRelayRoom,
+                RelayKey = SettingRelayKey,
                 ConfiguredCpuTier = Settings.SelectedCpuTier
             }, effTier);
         }

@@ -12,6 +12,11 @@ public sealed class GameConfigValues
     public string MultiplayerMode { get; set; } = "direct";
     public string PeerIp { get; set; } = string.Empty;
     public int Port { get; set; } = 27055;
+    public string RelayServer { get; set; } = string.Empty;
+    public string RelayProto { get; set; } = "auto";
+    public int RelayTcpPort { get; set; } = 0;
+    public string RelayRoom { get; set; } = string.Empty;
+    public string RelayKey { get; set; } = string.Empty;
     public bool ShowDxvkHud { get; set; } = false;
     public CpuTier ConfiguredCpuTier { get; set; } = CpuTier.Auto;
 }
@@ -30,6 +35,12 @@ public sealed class GameConfigService
             v.MultiplayerMode = GetIniValue(text, "multiplayer", "mode") ?? "direct";
             v.PeerIp = GetIniValue(text, "multiplayer", "peer_ip") ?? string.Empty;
             if (int.TryParse(GetIniValue(text, "multiplayer", "port"), out var p) && p > 0 && p < 65536) v.Port = p;
+            v.RelayServer = GetIniValue(text, "multiplayer", "relay") ?? string.Empty;
+            var rp = (GetIniValue(text, "multiplayer", "relay_proto") ?? "auto").ToLowerInvariant();
+            v.RelayProto = rp is "udp" or "tcp" ? rp : "auto";
+            if (int.TryParse(GetIniValue(text, "multiplayer", "relay_tcp_port"), out var tp) && tp >= 0 && tp < 65536) v.RelayTcpPort = tp;
+            v.RelayRoom = GetIniValue(text, "multiplayer", "relay_room") ?? string.Empty;
+            v.RelayKey = GetIniValue(text, "multiplayer", "relay_key") ?? string.Empty;
             var tier = GetIniValue(text, "launcher", "cpu_tier");
             if (Enum.TryParse<CpuTier>(tier, true, out var ct)) v.ConfiguredCpuTier = ct;
         }
@@ -61,6 +72,17 @@ public sealed class GameConfigService
         text = SetIniValue(text, "multiplayer", "mode", values.MultiplayerMode);
         text = SetIniValue(text, "multiplayer", "peer_ip", values.PeerIp.Trim());
         text = SetIniValue(text, "multiplayer", "port", values.Port.ToString());
+        var normProto = values.RelayProto?.Trim().ToLowerInvariant() switch
+        {
+            "udp" => "udp",
+            "tcp" => "tcp",
+            _ => "auto"
+        };
+        text = SetIniValue(text, "multiplayer", "relay", (values.RelayServer ?? string.Empty).Trim());
+        text = SetIniValue(text, "multiplayer", "relay_proto", normProto);
+        text = SetIniValue(text, "multiplayer", "relay_tcp_port", Math.Clamp(values.RelayTcpPort, 0, 65535).ToString());
+        text = SetIniValue(text, "multiplayer", "relay_room", (values.RelayRoom ?? string.Empty).Trim());
+        text = SetIniValue(text, "multiplayer", "relay_key", (values.RelayKey ?? string.Empty).Trim());
         text = SetIniValue(text, "launcher", "cpu_tier", values.ConfiguredCpuTier.ToString());
         text = SetIniValue(text, "launcher", "cpu_tier_effective", effectiveCpuTier.ToString());
         File.WriteAllText(iniPath, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
