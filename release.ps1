@@ -42,6 +42,7 @@ function Require-ConfigValue([string]$name) {
     return $val
 }
 
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 function Get-CurrentCsprojVersion {
