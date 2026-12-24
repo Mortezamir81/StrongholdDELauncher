@@ -267,6 +267,8 @@ public sealed class LauncherSettings
     /// <summary>When false (default), the launcher automatically keeps relay settings synced from the server's content.json.</summary>
     public bool UseCustomRelayOverride { get; set; } = false;
     public MultiplayerConfigDto? CachedRemoteRelay { get; set; }
+    /// <summary>When true, local host matches are automatically recorded into &lt;gameDir&gt;\Replays\ for testing.</summary>
+    public bool RecordLocalForTest { get; set; } = false;
 }
 
 public sealed class DownloadResumeState
@@ -382,4 +384,66 @@ public sealed class TicketMessageDto
 
     [JsonPropertyName("createdUtc")]
     public string CreatedUtc { get; set; } = string.Empty;
+}
+
+// --- Match Replay DTOs ---
+
+public sealed class ReplaySummaryDto
+{
+    [JsonPropertyName("id")]
+    public long Id { get; set; }
+
+    [JsonPropertyName("matchUid")]
+    public string MatchUid { get; set; } = string.Empty;
+
+    [JsonPropertyName("title")]
+    public string Title { get; set; } = string.Empty;
+
+    [JsonPropertyName("notes")]
+    public string? Notes { get; set; }
+
+    [JsonPropertyName("roomName")]
+    public string? RoomName { get; set; }
+
+    [JsonPropertyName("players")]
+    public List<string> Players { get; set; } = [];
+
+    [JsonPropertyName("hostUser")]
+    public string? HostUser { get; set; }
+
+    [JsonPropertyName("gameVersion")]
+    public string? GameVersion { get; set; }
+
+    [JsonPropertyName("durationSec")]
+    public int DurationSec { get; set; }
+
+    [JsonPropertyName("choreCount")]
+    public int ChoreCount { get; set; }
+
+    [JsonPropertyName("snapshotCount")]
+    public int SnapshotCount { get; set; }
+
+    [JsonPropertyName("fileSize")]
+    public long FileSize { get; set; }
+
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = "complete";
+
+    [JsonPropertyName("isPinned")]
+    public bool IsPinned { get; set; }
+
+    [JsonPropertyName("isPublic")]
+    public bool IsPublic { get; set; }
+
+    [JsonPropertyName("createdUtc")]
+    public string CreatedUtc { get; set; } = string.Empty;
+}
+
+public sealed class ReplayListResponseDto
+{
+    [JsonPropertyName("items")]
+    public List<ReplaySummaryDto> Items { get; set; } = [];
+
+    [JsonPropertyName("total")]
+    public long Total { get; set; }
 }

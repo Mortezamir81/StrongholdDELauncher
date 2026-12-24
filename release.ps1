@@ -1,5 +1,5 @@
 ﻿param(
-    [ValidateSet("menu","build-launcher","update-launcher","update-game")]
+    [ValidateSet("menu","build-launcher","update-launcher","update-game","update-api","update-relay")]
     [string]$Action = "menu",
     [string]$Version = "",
     [switch]$Mandatory,
@@ -396,6 +396,103 @@ function Publish-GameUpdate {
     Reveal-InExplorer $revealPath
 }
 
+function Publish-ApiUpdate {
+    param([string]$ver, [bool]$interactive)
+    $ApiRootDir = Require-ConfigValue "apiRootDir"
+    $ApiCsproj = Join-Path $ApiRootDir "AppUpdaterApi.csproj"
+    if (-not (Test-Path -LiteralPath $ApiCsproj)) { throw "AppUpdaterApi.csproj not found: $ApiCsproj" }
+    $ServerDisplayUrl = Get-ConfigValue "serverDisplayUrl" "your updater server"
+
+    if ([string]::IsNullOrWhiteSpace($ver)) {
+        $ver = Get-Date -Format "yyyyMMdd-HHmm"
+    }
+
+    New-Item -ItemType Directory -Path $DistDir -Force | Out-Null
+    $stageDir = Join-Path $DistDir "_api_publish_stage"
+    if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }
+    New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+
+    Write-Host "[..] Publishing AppUpdaterApi (Release, no PDB, safe server overlay)..." -ForegroundColor Cyan
+    dotnet publish $ApiCsproj `
+        -c Release `
+        -p:PublishProfile=FolderProfile `
+        -p:DebugType=none `
+        -p:DebugSymbols=false `
+        -o $stageDir `
+        --nologo | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "AppUpdaterApi publish failed." }
+
+    # Strictly strip live server data/config folders & files so extracting NEVER overwrites production state!
+    $excludeDirs = @("App_Data", "GameRepo", "HostedUpdates", "updates", "game-packs", "logs", "obj", "bin", "Properties", "Data", "Endpoints", "Services")
+    foreach ($d in $excludeDirs) {
+        $p = Join-Path $stageDir $d
+        if (Test-Path -LiteralPath $p) {
+            Remove-Item -LiteralPath $p -Recurse -Force
+            Write-Host "  [skip dir]  $d" -ForegroundColor DarkGray
+        }
+    }
+    $excludeFiles = @("appsettings.json", "appsettings.Development.json", "appsettings.Production.json", "dotnet-tools.json", "AppUpdaterApi.csproj", "AppUpdaterApi.csproj.user")
+    foreach ($f in $excludeFiles) {
+        $p = Join-Path $stageDir $f
+        if (Test-Path -LiteralPath $p) {
+            Remove-Item -LiteralPath $p -Force
+            Write-Host "  [skip file] $f" -ForegroundColor DarkGray
+        }
+    }
+    # Strip any stray PDB files
+    Get-ChildItem -LiteralPath $stageDir -Recurse -Filter "*.pdb" -File | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
+
+    # Ensure wwwroot/admin/index.html is present
+    $adminHtml = Join-Path $stageDir "wwwroot\admin\index.html"
+    if (-not (Test-Path -LiteralPath $adminHtml)) {
+        $srcWww = Join-Path $ApiRootDir "wwwroot"
+        if (Test-Path -LiteralPath $srcWww) {
+            Copy-Item -Path $srcWww -Destination $stageDir -Recurse -Force
+        }
+    }
+
+    $uploadZip = Join-Path $DistDir "server_upload_api_v${ver}.zip"
+    if (Test-Path -LiteralPath $uploadZip) { Remove-Item -LiteralPath $uploadZip -Force }
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($stageDir, $uploadZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+    Remove-Item -LiteralPath $stageDir -Recurse -Force
+
+    $mb = [Math]::Round((Get-Item -LiteralPath $uploadZip).Length / 1MB, 2)
+    Write-Host "[OK] Safe AppUpdaterApi ZIP ready ($mb MB): $uploadZip" -ForegroundColor Green
+    Write-Host ""
+    Write-Host "=== NEXT STEP ===" -ForegroundColor Yellow
+    Write-Host "Stop app pool / recycle site, extract $uploadZip into AppUpdaterApi root on $ServerDisplayUrl, then restart!" -ForegroundColor White
+    Write-Host "Safe: App_Data, GameRepo, HostedUpdates, updates, game-packs, logs & appsettings*.json are NOT included." -ForegroundColor DarkCyan
+    Reveal-InExplorer $uploadZip
+}
+
+function Publish-RelayPackage {
+    param([string]$ver)
+    $relayDir = Get-ConfigValue "relayServerDir" "G:\Stronghold legends test\Stronghold Legends Steam Edition\_remaster\relay_server"
+    if (-not (Test-Path -LiteralPath $relayDir)) { throw "Relay server directory not found: $relayDir" }
+    $buildPy = Join-Path $relayDir "build_relay.py"
+    if (Test-Path -LiteralPath $buildPy) {
+        Write-Host "[..] Building static x64 LegendsRelay.exe..." -ForegroundColor Cyan
+        python $buildPy | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "LegendsRelay build failed." }
+    }
+    if ([string]::IsNullOrWhiteSpace($ver)) { $ver = Get-Date -Format "yyyyMMdd-HHmm" }
+    New-Item -ItemType Directory -Path $DistDir -Force | Out-Null
+    $tmp = Join-Path $DistDir "_relay_stage"
+    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
+    New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+    foreach ($fn in @("LegendsRelay.exe", "Start_Relay.bat", "Open_Firewall_Ports.bat", "README.md")) {
+        $src = Join-Path $relayDir $fn
+        if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $tmp $fn) -Force }
+    }
+    $zipPath = Join-Path $DistDir "server_upload_relay_v${ver}.zip"
+    if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($tmp, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+    Remove-Item -LiteralPath $tmp -Recurse -Force
+    $kb = [Math]::Round((Get-Item -LiteralPath $zipPath).Length / 1KB, 1)
+    Write-Host "[OK] Relay Server ZIP ready ($kb KB): $zipPath" -ForegroundColor Green
+    Reveal-InExplorer $zipPath
+}
+
 # --- Entrypoint ---
 if ($Action -eq "menu") {
     Clear-Host
@@ -407,7 +504,9 @@ if ($Action -eq "menu") {
     Write-Host "  [1] Build Initial Launcher Package (Self-Contained win-x64 ZIP / Setup.exe)"
     Write-Host "  [2] Publish Launcher Update (Optional or Mandatory -> 1-file server ZIP)"
     Write-Host "  [3] Publish Game Release / Delta Update (Signed Ed25519 -> 1-file server ZIP)"
-    Write-Host "  [4] Open Output Folder (dist)"
+    Write-Host "  [4] Publish AppUpdaterApi Server Update (Safe ZIP — skips App_Data/GameRepo/configs)"
+    Write-Host "  [5] Package Relay Server (LegendsRelay.exe + witness recorder ZIP)"
+    Write-Host "  [6] Open Output Folder (dist)"
     Write-Host "  [0] Exit"
     Write-Host ""
     $choice = Read-Host "Choose an option"
@@ -415,7 +514,9 @@ if ($Action -eq "menu") {
         "1" { Build-LauncherPackage -ver "" -interactive $true }
         "2" { Publish-LauncherUpdate -ver "" -isMand $false -minVer "" -notesPath "" -interactive $true }
         "3" { Publish-GameUpdate -ver "" -isMand $false -minVer "" -notesPath "" -interactive $true }
-        "4" { New-Item -ItemType Directory -Path $DistDir -Force | Out-Null; Start-Process explorer.exe $DistDir }
+        "4" { Publish-ApiUpdate -ver "" -interactive $true }
+        "5" { Publish-RelayPackage -ver "" }
+        "6" { New-Item -ItemType Directory -Path $DistDir -Force | Out-Null; Start-Process explorer.exe $DistDir }
         default { Write-Host "Exited." }
     }
 }
@@ -427,4 +528,10 @@ elseif ($Action -eq "update-launcher") {
 }
 elseif ($Action -eq "update-game") {
     Publish-GameUpdate -ver $Version -isMand $Mandatory.IsPresent -minVer $MinVersion -notesPath $NotesFile -interactive $false
+}
+elseif ($Action -eq "update-api") {
+    Publish-ApiUpdate -ver $Version -interactive $false
+}
+elseif ($Action -eq "update-relay") {
+    Publish-RelayPackage -ver $Version
 }

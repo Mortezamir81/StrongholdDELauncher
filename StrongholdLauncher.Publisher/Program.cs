@@ -13,7 +13,7 @@ internal static class Program
     private static readonly HashSet<string> ExcludedRootFiles = new(StringComparer.OrdinalIgnoreCase)
     {
         ".gitignore", "frametimes.csv", "freeze_report.log", "gpu_frames.csv", "installscript.vdf",
-        "profile_report.txt", "resources.log", "sh2perf.log", "sh2perf_p2.log",
+        "profile_report.txt", "replay_play.txt", "replay_runtime.json", "resources.log", "sh2perf.log", "sh2perf_p2.log",
         "Stronghold Legends V1.3 Trainer +5 MrAntiFun.EXE", "STRONGHOLD2_REMASTER_BLUEPRINT.md",
         "StrongholdLegends.exe.before_refresh", "StrongholdLegends_d3d9.log",
         "unins000.dat", "unins000.exe"
@@ -21,9 +21,9 @@ internal static class Program
 
     private static readonly HashSet<string> ExcludedTopDirs = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".git", ".launcher_staging", "_backup_original", "_hud_remaster_lab", "_launcher",
+        ".git", ".launcher_staging", ".replay_outbox", "_backup_original", "_hud_remaster_lab", "_launcher",
         "_remaster_cache", "_remaster_tools", "_upscayl_bridge", "extras",
-        "growcastle_sin_bot", "modelcache", "uicache"
+        "growcastle_sin_bot", "modelcache", "Replays", "uicache"
     };
 
     public static async Task<int> Main(string[] args)

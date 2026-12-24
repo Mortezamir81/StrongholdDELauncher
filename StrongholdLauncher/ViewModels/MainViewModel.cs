@@ -119,6 +119,69 @@ public sealed class CompareVm : ObservableObject
     public bool IsSelected { get => _isSelected; set => SetProperty(ref _isSelected, value); }
 }
 
+public sealed class ServerReplayVm : ObservableObject
+{
+    private bool _isDownloaded;
+    private bool _isDownloading;
+
+    public long Id { get; init; }
+    public string MatchUid { get; init; } = "";
+    public string Title { get; init; } = "";
+    public string PlayersSummary { get; init; } = "";
+    public string DurationLabel { get; init; } = "";
+    public string SizeLabel { get; init; } = "";
+    public string DateShamsi { get; init; } = "";
+    public bool IsPinned { get; init; }
+    public bool IsPublic { get; init; }
+    public string BadgeText => IsPinned ? "پین‌شده" : (IsPublic ? "عمومی" : "خصوصی");
+    public bool IsDownloaded
+    {
+        get => _isDownloaded;
+        set
+        {
+            if (SetProperty(ref _isDownloaded, value))
+                OnPropertyChanged(nameof(ActionLabel));
+        }
+    }
+    public bool IsDownloading
+    {
+        get => _isDownloading;
+        set
+        {
+            if (SetProperty(ref _isDownloading, value))
+            {
+                OnPropertyChanged(nameof(ActionLabel));
+                OnPropertyChanged(nameof(CanClick));
+            }
+        }
+    }
+    public bool CanClick => !IsDownloading;
+    public string ActionLabel => IsDownloading ? "در حال دانلود..." : (IsDownloaded ? "پخش در بازی" : "دانلود و پخش");
+
+    public static ServerReplayVm FromDto(ReplaySummaryDto d, bool isDownloaded = false)
+    {
+        var dur = Math.Max(0, d.DurationSec);
+        var m = dur / 60;
+        var s = dur % 60;
+        var sizeStr = d.FileSize < 1024 ? $"{d.FileSize} B"
+            : d.FileSize < 1048576 ? $"{d.FileSize / 1024.0:0.0} KB"
+            : $"{d.FileSize / 1048576.0:0.00} MB";
+        return new ServerReplayVm
+        {
+            Id = d.Id,
+            MatchUid = d.MatchUid,
+            Title = d.Title,
+            PlayersSummary = d.Players.Count > 0 ? string.Join(" vs ", d.Players) : "—",
+            DurationLabel = $"{m:00}:{s:00}",
+            SizeLabel = sizeStr,
+            DateShamsi = PersianDateHelper.FormatUtcToLocalShamsi(d.CreatedUtc, includeTime: true),
+            IsPinned = d.IsPinned,
+            IsPublic = d.IsPublic,
+            _isDownloaded = isDownloaded
+        };
+    }
+}
+
 public sealed class MainViewModel : ObservableObject
 {
     private const string GameId = "strongholdlegends";
@@ -360,6 +423,66 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand CancelInstallModalCommand { get; }
     public AsyncRelayCommand ConfirmInstallModalCommand { get; }
 
+    // Replay Browser commands & state
+    private bool _isReplaysModalOpen;
+    private int _replayTabIndex;
+    private bool _isServerReplaysLoading;
+    private bool _recordLocalForTest;
+    private string _replayStatusText = "";
+    public ObservableCollection<LocalReplayInfo> LocalReplays { get; } = [];
+    public ObservableCollection<ServerReplayVm> ServerReplays { get; } = [];
+    public bool IsReplaysModalOpen { get => _isReplaysModalOpen; set => SetProperty(ref _isReplaysModalOpen, value); }
+    public int ReplayTabIndex
+    {
+        get => _replayTabIndex;
+        set
+        {
+            if (SetProperty(ref _replayTabIndex, value))
+            {
+                OnPropertyChanged(nameof(ShowLocalReplaysTab));
+                OnPropertyChanged(nameof(ShowServerReplaysTab));
+            }
+        }
+    }
+    public bool ShowLocalReplaysTab => _replayTabIndex == 0;
+    public bool ShowServerReplaysTab => _replayTabIndex == 1;
+    public bool IsServerReplaysLoading { get => _isServerReplaysLoading; set => SetProperty(ref _isServerReplaysLoading, value); }
+    public string ReplayStatusText { get => _replayStatusText; set => SetProperty(ref _replayStatusText, value); }
+    public bool IsAdmin => string.Equals(_session?.Role, "admin", StringComparison.OrdinalIgnoreCase);
+    public string ServerReplaysHeader => IsAdmin ? "مسابقات سرور (همه — پنل مدیر):" : "مسابقات منتشرشده:";
+    public string EmptyLocalReplaysText => IsAdmin
+        ? "هنوز بازپخش محلی ذخیره نشده است. گزینه «ضبط تستی» را بزنید یا در بازی Ctrl+Shift+R را فشار دهید."
+        : "هنوز فایل بازپخشی روی سیستم شما ذخیره نشده است.";
+    public bool HasLocalReplays => LocalReplays.Count > 0;
+    public bool NoLocalReplays => LocalReplays.Count == 0;
+    public bool HasServerReplays => ServerReplays.Count > 0;
+    public bool NoServerReplays => !IsServerReplaysLoading && ServerReplays.Count == 0;
+    public bool RecordLocalForTest
+    {
+        get => IsAdmin && _recordLocalForTest;
+        set
+        {
+            if (!IsAdmin) return;
+            if (SetProperty(ref _recordLocalForTest, value))
+            {
+                Settings.RecordLocalForTest = value;
+                try { _settingsStore.Save(Settings); } catch { }
+                SyncReplayRuntimeConfig();
+                ReplayStatusText = value
+                    ? "ضبط تستی فعال شد: بازی بعدی روی همین سیستم (Host) ضبط می‌شود."
+                    : "ضبط تستی خاموش شد (فقط قوانین سرور یا Ctrl+Shift+R اعمال می‌شود).";
+            }
+        }
+    }
+    public RelayCommand OpenReplaysModalCommand { get; }
+    public RelayCommand CloseReplaysModalCommand { get; }
+    public AsyncRelayCommand RefreshReplaysCommand { get; }
+    public RelayCommand PickReplayFileCommand { get; }
+    public RelayCommand OpenReplaysFolderCommand { get; }
+    public AsyncRelayCommand PlayLocalReplayCommand { get; }
+    public RelayCommand DeleteLocalReplayCommand { get; }
+    public AsyncRelayCommand DownloadAndPlayReplayCommand { get; }
+
     public MainViewModel(bool skipOnlineInit = false)
     {
         Settings = _settingsStore.Load();
@@ -436,7 +559,7 @@ public sealed class MainViewModel : ObservableObject
 
         // Wire commands
         PrimaryActionCommand = new AsyncRelayCommand(OnPrimaryActionAsync);
-        PlayWithoutUpdateCommand = new AsyncRelayCommand(LaunchGameAsync, () => !_isBusy && _isGameInstalled && !_hasMandatoryGameUpdate && !ShowMandatoryLauncherModal);
+        PlayWithoutUpdateCommand = new AsyncRelayCommand(async () => { await LaunchGameAsync(); }, () => !_isBusy && _isGameInstalled && !_hasMandatoryGameUpdate && !ShowMandatoryLauncherModal);
         PauseDownloadCommand = new RelayCommand(PauseDownload, () => _isBusy);
         VerifyRepairCommand = new AsyncRelayCommand(VerifyAndRepairAsync, () => !_isBusy);
         RebuildCachesCommand = new AsyncRelayCommand(RebuildCachesAsync, () => !_isBusy && _isGameInstalled);
@@ -484,6 +607,35 @@ public sealed class MainViewModel : ObservableObject
         BrowseInstallModalDirCommand = new RelayCommand(BrowseInstallModalDir);
         CancelInstallModalCommand = new RelayCommand(() => IsInstallModalOpen = false);
         ConfirmInstallModalCommand = new AsyncRelayCommand(ConfirmInstallModalAsync);
+
+        _recordLocalForTest = Settings.RecordLocalForTest;
+        OpenReplaysModalCommand = new RelayCommand(OpenReplaysModal);
+        CloseReplaysModalCommand = new RelayCommand(() => IsReplaysModalOpen = false);
+        RefreshReplaysCommand = new AsyncRelayCommand(RefreshReplaysAsync);
+        PickReplayFileCommand = new RelayCommand(PickAndPlayReplayFile);
+        OpenReplaysFolderCommand = new RelayCommand(OpenReplaysFolder);
+        PlayLocalReplayCommand = new AsyncRelayCommand(async o =>
+        {
+            if (o is LocalReplayInfo info) await LaunchReplayAsync(info.FullPath);
+        });
+        DeleteLocalReplayCommand = new RelayCommand(o =>
+        {
+            if (o is LocalReplayInfo info) DeleteLocalReplay(info);
+        });
+        DownloadAndPlayReplayCommand = new AsyncRelayCommand(async o =>
+        {
+            if (o is ServerReplayVm vm) await DownloadAndPlayServerReplayAsync(vm);
+        });
+        LocalReplays.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(HasLocalReplays));
+            OnPropertyChanged(nameof(NoLocalReplays));
+        };
+        ServerReplays.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(HasServerReplays));
+            OnPropertyChanged(nameof(NoServerReplays));
+        };
 
         UpdateInstallDiskSpace();
 
@@ -1191,6 +1343,10 @@ public sealed class MainViewModel : ObservableObject
         _api.SetToken(_session.Token);
         LoggedInUser = _session.Username;
         IsAuthenticated = true;
+        OnPropertyChanged(nameof(IsAdmin));
+        OnPropertyChanged(nameof(RecordLocalForTest));
+        OnPropertyChanged(nameof(ServerReplaysHeader));
+        OnPropertyChanged(nameof(EmptyLocalReplaysText));
         IsAuthOverlayOpen = false;
         TelemetryService.Instance.TriggerFlush(delayNow: false);
         _ = LoadTicketsAsync();
@@ -1204,6 +1360,10 @@ public sealed class MainViewModel : ObservableObject
         _api.SetToken(null);
         LoggedInUser = "کاربر مهمان";
         IsAuthenticated = false;
+        OnPropertyChanged(nameof(IsAdmin));
+        OnPropertyChanged(nameof(RecordLocalForTest));
+        OnPropertyChanged(nameof(ServerReplaysHeader));
+        OnPropertyChanged(nameof(EmptyLocalReplaysText));
         Tickets.Clear();
         SelectedTicket = null;
         IsAuthOverlayOpen = true;
@@ -1515,13 +1675,13 @@ public sealed class MainViewModel : ObservableObject
         await StartDownloadOrUpdateAsync(forceVerifyAll: false);
     }
 
-    private async Task LaunchGameAsync()
+    private async Task<bool> LaunchGameAsync()
     {
-        if (ShowMandatoryLauncherModal) return;
+        if (ShowMandatoryLauncherModal) return false;
         if (_hasMandatoryGameUpdate)
         {
             StatusMessage = "برای اجرای بازی ابتدا باید آپدیت اجباری را نصب کنید.";
-            return;
+            return false;
         }
         var exePath = Path.Combine(Settings.GameInstallDir, "StrongholdLegends.exe");
         var asiPath = Path.Combine(Settings.GameInstallDir, "sh2perf.asi");
@@ -1532,7 +1692,7 @@ public sealed class MainViewModel : ObservableObject
                 "launcher", "error", "av_blocked", "MISSING_GAME_FILE",
                 $"Cannot launch game: missing '{missing}' in '{Settings.GameInstallDir}'.");
             ShowAvBlockedAlert(missing);
-            return;
+            return false;
         }
         // Ensure Defender exclusions are in place before the game exe runs (no-op if already done).
         await DefenderExclusionService.TryAddExclusionsAsync(Settings.GameInstallDir);
@@ -1541,6 +1701,7 @@ public sealed class MainViewModel : ObservableObject
             var effTier = _hwService.ResolveEffectiveTier(Settings.SelectedCpuTier, Hardware);
             GameConfigService.ApplyCpuVariantIfPresent(Settings.GameInstallDir, effTier);
             SyncRemoteRelayIfAuto();
+            SyncReplayRuntimeConfig();
             var launchUtc = DateTime.UtcNow;
             var proc = Process.Start(new ProcessStartInfo
             {
@@ -1551,6 +1712,7 @@ public sealed class MainViewModel : ObservableObject
             if (proc != null)
                 _gameCrashMonitor.MonitorGameProcess(proc, Settings.GameInstallDir, Settings.InstalledGameVersion, launchUtc);
             StatusMessage = "بازی اجرا شد. از بازی لذت ببرید!";
+            return true;
         }
         catch (Exception ex) when (DownloadEngine.IsAvBlockException(ex))
         {
@@ -1559,6 +1721,7 @@ public sealed class MainViewModel : ObservableObject
                 "Windows/AV blocked StrongholdLegends.exe launch",
                 extraContext: $"GameDir: {Settings.GameInstallDir}");
             ShowAvBlockedAlert("StrongholdLegends.exe");
+            return false;
         }
         catch (Exception ex)
         {
@@ -1567,6 +1730,7 @@ public sealed class MainViewModel : ObservableObject
                 "Failed to launch StrongholdLegends.exe",
                 extraContext: $"GameDir: {Settings.GameInstallDir}");
             StatusMessage = $"خطا در اجرای بازی: {ex.Message}";
+            return false;
         }
     }
 
@@ -2171,5 +2335,177 @@ public sealed class MainViewModel : ObservableObject
             : "تنظیمات لانچر با موفقیت ذخیره شد.";
         if (serverChanged)
             _ = InitializeOnlineAsync();
+    }
+
+    private void SyncReplayRuntimeConfig()
+    {
+        try
+        {
+            ReplayFileService.WriteRuntimeConfig(
+                Settings.GameInstallDir,
+                _api.BaseUrl,
+                _session?.Username,
+                IsAdmin && Settings.RecordLocalForTest,
+                Settings.InstalledGameVersion);
+        }
+        catch { }
+    }
+
+    private void OpenReplaysModal()
+    {
+        ReplayStatusText = "";
+        ReplayTabIndex = 0;
+        IsReplaysModalOpen = true;
+        _ = RefreshReplaysAsync();
+    }
+
+    private async Task RefreshReplaysAsync()
+    {
+        LocalReplays.Clear();
+        foreach (var item in ReplayFileService.ScanLocalReplays(Settings.GameInstallDir))
+            LocalReplays.Add(item);
+
+        IsServerReplaysLoading = true;
+        OnPropertyChanged(nameof(NoServerReplays));
+        ServerReplays.Clear();
+        try
+        {
+            var isAdmin = string.Equals(_session?.Role, "admin", StringComparison.OrdinalIgnoreCase);
+            var (ok, err, items) = await _api.GetServerReplaysAsync(isAdmin);
+            var dir = ReplayFileService.GetReplaysDir(Settings.GameInstallDir);
+            if (ok)
+            {
+                foreach (var dto in items)
+                {
+                    var safeName = string.Join("_", dto.MatchUid.Split(Path.GetInvalidFileNameChars())) + ".shlr";
+                    var localPath = Path.Combine(dir, safeName);
+                    var downloaded = File.Exists(localPath) && new FileInfo(localPath).Length > 0;
+                    ServerReplays.Add(ServerReplayVm.FromDto(dto, downloaded));
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(err))
+            {
+                ReplayStatusText = $"لیست سرور در دسترس نیست ({err}) — فایل‌های محلی آماده پخش هستند.";
+            }
+        }
+        finally
+        {
+            IsServerReplaysLoading = false;
+            OnPropertyChanged(nameof(NoServerReplays));
+        }
+    }
+
+    private void OpenReplaysFolder()
+    {
+        try
+        {
+            var dir = ReplayFileService.GetReplaysDir(Settings.GameInstallDir);
+            Directory.CreateDirectory(dir);
+            Process.Start(new ProcessStartInfo { FileName = dir, UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            ReplayStatusText = $"خطا در باز کردن پوشه: {ex.Message}";
+        }
+    }
+
+    private void DeleteLocalReplay(LocalReplayInfo info)
+    {
+        try
+        {
+            if (File.Exists(info.FullPath)) File.Delete(info.FullPath);
+            LocalReplays.Remove(info);
+            ReplayStatusText = $"فایل {info.FileName} حذف شد.";
+        }
+        catch (Exception ex)
+        {
+            ReplayStatusText = $"خطا در حذف فایل: {ex.Message}";
+        }
+    }
+
+    private void PickAndPlayReplayFile()
+    {
+        var dir = ReplayFileService.GetReplaysDir(Settings.GameInstallDir);
+        var dlg = new OpenFileDialog
+        {
+            Title = "انتخاب فایل بازپخش Stronghold Legends",
+            Filter = "Stronghold Legends Replay (*.shlr)|*.shlr|All Files (*.*)|*.*",
+            InitialDirectory = Directory.Exists(dir) ? dir : Settings.GameInstallDir
+        };
+        if (dlg.ShowDialog() == true)
+            _ = LaunchReplayAsync(dlg.FileName);
+    }
+
+    private async Task DownloadAndPlayServerReplayAsync(ServerReplayVm vm)
+    {
+        if (vm.IsDownloading) return;
+        try
+        {
+            var dir = ReplayFileService.GetReplaysDir(Settings.GameInstallDir);
+            Directory.CreateDirectory(dir);
+            var safeName = string.Join("_", vm.MatchUid.Split(Path.GetInvalidFileNameChars())) + ".shlr";
+            var dest = Path.Combine(dir, safeName);
+            if (!File.Exists(dest) || new FileInfo(dest).Length == 0)
+            {
+                vm.IsDownloading = true;
+                ReplayStatusText = $"در حال دانلود {vm.Title}...";
+                var isAdmin = string.Equals(_session?.Role, "admin", StringComparison.OrdinalIgnoreCase);
+                var (ok, err) = await _api.DownloadReplayAsync(vm.Id, isAdmin, dest);
+                if (!ok)
+                {
+                    ReplayStatusText = $"خطا در دانلود بازپخش: {err}";
+                    return;
+                }
+                vm.IsDownloaded = true;
+                LocalReplays.Clear();
+                foreach (var item in ReplayFileService.ScanLocalReplays(Settings.GameInstallDir))
+                    LocalReplays.Add(item);
+            }
+            else
+            {
+                vm.IsDownloaded = true;
+            }
+            await LaunchReplayAsync(dest);
+        }
+        catch (Exception ex)
+        {
+            ReplayStatusText = $"خطا در دانلود/اجرا: {ex.Message}";
+        }
+        finally
+        {
+            vm.IsDownloading = false;
+        }
+    }
+
+    private async Task LaunchReplayAsync(string shlrPath)
+    {
+        if (!File.Exists(shlrPath))
+        {
+            ReplayStatusText = "فایل بازپخش یافت نشد.";
+            return;
+        }
+        var exePath = Path.Combine(Settings.GameInstallDir, "StrongholdLegends.exe");
+        if (!File.Exists(exePath))
+        {
+            ReplayStatusText = "فایل StrongholdLegends.exe در پوشه بازی یافت نشد.";
+            return;
+        }
+        try
+        {
+            ReplayFileService.WritePlaybackRequest(Settings.GameInstallDir, shlrPath);
+            ReplayStatusText = "در حال اجرای بازپخش در بازی...";
+            var launched = await LaunchGameAsync();
+            if (!launched)
+            {
+                ReplayStatusText = StatusMessage;
+                return;
+            }
+            IsReplaysModalOpen = false;
+            StatusMessage = $"در حال پخش بازپخش: {Path.GetFileName(shlrPath)} (Space: توقف | 1-5: سرعت | R: از ابتدا | H: مخفی‌کردن نوار)";
+        }
+        catch (Exception ex)
+        {
+            ReplayStatusText = $"خطا در شروع پخش: {ex.Message}";
+        }
     }
 }

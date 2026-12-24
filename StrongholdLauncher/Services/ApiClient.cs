@@ -384,6 +384,56 @@ public sealed class ApiClient : IDisposable
         finally { if (attStream != null) await attStream.DisposeAsync(); }
     }
 
+    public async Task<(bool Ok, string? Error, List<ReplaySummaryDto> Items)> GetServerReplaysAsync(bool asAdmin, CancellationToken ct = default)
+    {
+        var path = asAdmin
+            ? $"{BaseUrl}/api/admin/replays?page=1&pageSize=100"
+            : $"{BaseUrl}/api/replays/public?page=1&pageSize=100";
+        try
+        {
+            using var resp = await Http.GetAsync(path, ct).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+            {
+                var err = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                return (false, ExtractMsg(err) ?? $"HTTP {(int)resp.StatusCode}", []);
+            }
+            var data = await resp.Content.ReadFromJsonAsync<ReplayListResponseDto>(cancellationToken: ct).ConfigureAwait(false);
+            return (true, null, data?.Items ?? []);
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message, []);
+        }
+    }
+
+    public async Task<(bool Ok, string? Error)> DownloadReplayAsync(long id, bool asAdmin, string destPath, CancellationToken ct = default)
+    {
+        var url = asAdmin
+            ? $"{BaseUrl}/api/admin/replays/{id}/download"
+            : $"{BaseUrl}/api/replays/public/{id}/download";
+        var tmp = destPath + ".tmp";
+        try
+        {
+            using var resp = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+                return (false, $"HTTP {(int)resp.StatusCode}");
+
+            Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
+            await using (var src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
+            await using (var dst = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
+            {
+                await src.CopyToAsync(dst, ct).ConfigureAwait(false);
+            }
+            File.Move(tmp, destPath, overwrite: true);
+            return (true, null);
+        }
+        catch (Exception ex)
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            return (false, ex.Message);
+        }
+    }
+
     private static string? ExtractMsg(string json)
     {
         try
