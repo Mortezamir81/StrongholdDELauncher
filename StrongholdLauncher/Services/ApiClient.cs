@@ -1,12 +1,25 @@
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Net.Security;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using StrongholdLauncher.Core.Models;
 using StrongholdLauncher.Core.Security;
 
 namespace StrongholdLauncher.Services;
+
+public sealed record PackEntryLocation(string PackFile, long PackSize, long Offset, int Length);
+public sealed record PackFileDescriptor(string File, long Size);
+
+public sealed class GamePackIndex
+{
+    public string ManifestVersion { get; init; } = string.Empty;
+    public List<PackFileDescriptor> Packs { get; init; } = [];
+    public Dictionary<string, PackEntryLocation> EntriesBySha { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+}
 
 public sealed class ApiClient : IDisposable
 {
@@ -49,11 +62,110 @@ public sealed class ApiClient : IDisposable
 
     public string BaseUrl => ResolveEffectiveBaseUrl(_settings);
 
+    private static readonly Regex SafePackFileRx = new(
+        @"^pack-[0-9]{3,6}(?:-[0-9a-f]{8,64})?\.bin$",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    public static bool IsSafePackFileName(string? name)
+        => !string.IsNullOrWhiteSpace(name) && SafePackFileRx.IsMatch(name);
+
     public string BuildObjectUrl(string gameId, string objectPath)
     {
         if (!PathSafety.TryNormalizeRelative(objectPath, out var clean))
             throw new InvalidOperationException($"Unsafe objectPath: {objectPath}");
         return $"{BaseUrl}/api/game/{Uri.EscapeDataString(gameId)}/objects/{clean}";
+    }
+
+    public string BuildPackIndexUrl(string gameId)
+        => $"{BaseUrl}/game-packs/{Uri.EscapeDataString(gameId.ToLowerInvariant())}/index.json?t={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
+
+    public string BuildPackUrl(string gameId, string packFile)
+    {
+        if (!IsSafePackFileName(packFile))
+            throw new InvalidOperationException($"Unsafe packFile: {packFile}");
+        return $"{BaseUrl}/game-packs/{Uri.EscapeDataString(gameId.ToLowerInvariant())}/{packFile}";
+    }
+
+    public async Task<GamePackIndex?> TryGetPackIndexAsync(string gameId, CancellationToken ct = default, Action<string>? diagLog = null)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            using var resp = await Http.GetAsync(BuildPackIndexUrl(gameId), HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
+                .ConfigureAwait(false);
+            var httpVer = resp.Version.ToString();
+            var xCache = resp.Headers.TryGetValues("X-Cache", out var xc) ? string.Join(",", xc) : "-";
+            var srvTiming = resp.Headers.TryGetValues("Server-Timing", out var st) ? string.Join(",", st) : "-";
+            if (!resp.IsSuccessStatusCode)
+            {
+                diagLog?.Invoke($"status={(int)resp.StatusCode} http={httpVer} cache={xCache} timing={srvTiming} ms={sw.ElapsedMilliseconds}");
+                return null;
+            }
+
+            await using var stream = await resp.Content.ReadAsStreamAsync(timeoutCts.Token).ConfigureAwait(false);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: timeoutCts.Token).ConfigureAwait(false);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                diagLog?.Invoke($"invalid_root http={httpVer} ms={sw.ElapsedMilliseconds}");
+                return null;
+            }
+            if (!root.TryGetProperty("format", out var fmtProp) || fmtProp.GetInt32() != 1)
+            {
+                diagLog?.Invoke($"unsupported_format http={httpVer} ms={sw.ElapsedMilliseconds}");
+                return null;
+            }
+            if (!root.TryGetProperty("packs", out var packsProp) || packsProp.ValueKind != JsonValueKind.Array)
+            {
+                diagLog?.Invoke($"missing_packs http={httpVer} ms={sw.ElapsedMilliseconds}");
+                return null;
+            }
+
+            var manifestVersion = root.TryGetProperty("manifestVersion", out var mvProp) && mvProp.ValueKind == JsonValueKind.String
+                ? mvProp.GetString() ?? string.Empty
+                : string.Empty;
+
+            var packs = new List<PackFileDescriptor>();
+            var entriesBySha = new Dictionary<string, PackEntryLocation>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var p in packsProp.EnumerateArray())
+            {
+                if (p.ValueKind != JsonValueKind.Object) continue;
+                if (!p.TryGetProperty("file", out var fileProp) || fileProp.ValueKind != JsonValueKind.String) continue;
+                var fileName = fileProp.GetString() ?? string.Empty;
+                if (!IsSafePackFileName(fileName)) continue;
+                if (!p.TryGetProperty("size", out var sizeProp) || !sizeProp.TryGetInt64(out var packSize) || packSize < 0) continue;
+                if (!p.TryGetProperty("entries", out var entriesProp) || entriesProp.ValueKind != JsonValueKind.Array) continue;
+
+                packs.Add(new PackFileDescriptor(fileName, packSize));
+                foreach (var e in entriesProp.EnumerateArray())
+                {
+                    if (e.ValueKind != JsonValueKind.Array || e.GetArrayLength() != 3) continue;
+                    var sha = e[0].ValueKind == JsonValueKind.String ? e[0].GetString() ?? string.Empty : string.Empty;
+                    if (!PathSafety.IsSafeSha256Hex(sha)) continue;
+                    if (!e[1].TryGetInt64(out var offset) || !e[2].TryGetInt32(out var length)) continue;
+                    if (offset < 0 || length < 0 || offset > packSize - length) continue;
+
+                    entriesBySha.TryAdd(sha, new PackEntryLocation(fileName, packSize, offset, length));
+                }
+            }
+
+            diagLog?.Invoke($"status=200 http={httpVer} cache={xCache} timing={srvTiming} manifest={manifestVersion} packs={packs.Count} entries={entriesBySha.Count} ms={sw.ElapsedMilliseconds}");
+            return entriesBySha.Count > 0
+                ? new GamePackIndex { ManifestVersion = manifestVersion, Packs = packs, EntriesBySha = entriesBySha }
+                : null;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            diagLog?.Invoke($"error={ex.GetType().Name}:{ex.Message} ms={sw.ElapsedMilliseconds}");
+            return null;
+        }
     }
 
     public string ResolveMediaUrl(string? rawUrl)
@@ -218,24 +330,38 @@ public sealed class ApiClient : IDisposable
 
     private static HttpClient BuildClient(LauncherSettings s, string? token)
     {
-        var handler = new HttpClientHandler
+        var handler = new SocketsHttpHandler
         {
             AllowAutoRedirect = true,
-            AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
+            MaxConnectionsPerServer = 32,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
+            EnableMultipleHttp2Connections = true,
+            ConnectTimeout = TimeSpan.FromSeconds(20)
         };
 
         if (s.AllowInsecureLocalhostDev)
         {
-            handler.ServerCertificateCustomValidationCallback = (req, _, _, errors) =>
+            handler.SslOptions.RemoteCertificateValidationCallback = (sender, _, _, errors) =>
             {
-                if (errors == System.Net.Security.SslPolicyErrors.None) return true;
-                var host = req.RequestUri?.Host ?? "";
-                return host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
-                       host.Equals("localhost", StringComparison.OrdinalIgnoreCase);
+                if (errors == SslPolicyErrors.None) return true;
+                if (sender is SslStream ssl)
+                {
+                    var host = ssl.TargetHostName;
+                    return host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
+                           host.Equals("localhost", StringComparison.OrdinalIgnoreCase);
+                }
+                return false;
             };
         }
 
-        var client = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(10) };
+        var client = new HttpClient(handler)
+        {
+            DefaultRequestVersion = HttpVersion.Version20,
+            DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
+            Timeout = TimeSpan.FromMinutes(10)
+        };
         if (!string.IsNullOrWhiteSpace(token))
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         client.DefaultRequestHeaders.UserAgent.ParseAdd("StrongholdLegendsLauncher/1.0");
