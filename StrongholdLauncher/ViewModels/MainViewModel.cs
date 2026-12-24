@@ -1273,12 +1273,18 @@ public sealed class MainViewModel : ObservableObject
             ? (string.IsNullOrWhiteSpace(Settings.InstalledGameVersion) ? "نصب‌شده" : $"v{Settings.InstalledGameVersion}")
             : "نصب نشده";
 
-        var localHero = Path.Combine(Settings.GameInstallDir, "interface", "backgrounds", "loading.jpg");
-        if (File.Exists(localHero)) HeroImagePath = localHero;
-        else if (string.IsNullOrWhiteSpace(HeroImagePath)) HeroImagePath = DefaultHeroPackUri;
+        // Always use the launcher's embedded hero image (or remote content.json URL if configured)
+        // so the launcher never locks files inside the game folder or blocks deletion/updates.
+        if (string.IsNullOrWhiteSpace(HeroImagePath) || !IsPackOrHttpUri(HeroImagePath))
+            HeroImagePath = DefaultHeroPackUri;
 
         UpdatePrimaryButtonLabel();
     }
+
+    private static bool IsPackOrHttpUri(string value)
+        => value.StartsWith("pack://", StringComparison.OrdinalIgnoreCase) ||
+           value.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+           value.StartsWith("http://", StringComparison.OrdinalIgnoreCase);
 
     private void UpdatePrimaryButtonLabel()
     {
