@@ -155,8 +155,42 @@ public sealed class GameConfigService
         var src = Path.Combine(gameDir, "_remaster", "cpu", variantName);
         if (!File.Exists(src)) return false;
         var dst = Path.Combine(gameDir, "sh2perf.asi");
+        // Skip overwriting if sh2perf.asi is already identical (avoids IOException when a game instance is closing/running).
+        if (File.Exists(dst) && FilesEqualShared(src, dst))
+            return true;
         File.Copy(src, dst, overwrite: true);
         return true;
+    }
+
+    private static bool FilesEqualShared(string pathA, string pathB)
+    {
+        try
+        {
+            const FileShare share = FileShare.ReadWrite | FileShare.Delete;
+            using var fa = new FileStream(pathA, FileMode.Open, FileAccess.Read, share);
+            using var fb = new FileStream(pathB, FileMode.Open, FileAccess.Read, share);
+            if (fa.Length != fb.Length) return false;
+            var bufA = new byte[65536];
+            var bufB = new byte[65536];
+            while (true)
+            {
+                int readA = fa.Read(bufA, 0, bufA.Length);
+                if (readA == 0) return true;
+                int filledB = 0;
+                while (filledB < readA)
+                {
+                    int r = fb.Read(bufB, filledB, readA - filledB);
+                    if (r == 0) return false;
+                    filledB += r;
+                }
+                if (!bufA.AsSpan(0, readA).SequenceEqual(bufB.AsSpan(0, readA)))
+                    return false;
+            }
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static string? GetIniValue(string content, string section, string key)

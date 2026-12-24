@@ -1714,6 +1714,13 @@ public sealed class MainViewModel : ObservableObject
             StatusMessage = "بازی اجرا شد. از بازی لذت ببرید!";
             return true;
         }
+        catch (IOException ex) when (ex.Message.Contains("sh2perf.asi", StringComparison.OrdinalIgnoreCase))
+        {
+            TelemetryService.Instance.LogLocalOnly("warning", "launcher", "launch_file_busy",
+                "sh2perf.asi was locked during launch (likely previous game process still open/closing)", ex);
+            StatusMessage = "بازی قبلی هنوز باز است یا کامل بسته نشده؛ چند لحظه صبر کنید و دوباره اجرا را بزنید.";
+            return false;
+        }
         catch (Exception ex) when (DownloadEngine.IsAvBlockException(ex))
         {
             TelemetryService.Instance.ReportException(

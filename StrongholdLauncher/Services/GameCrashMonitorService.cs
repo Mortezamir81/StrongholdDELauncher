@@ -145,17 +145,25 @@ public sealed class GameCrashMonitorService
                 {
                     var latest = events.OrderByDescending(e => e.TimeUtc).First();
                     var isHang = latest.EventId == 1002;
+                    // Avoid attaching logs from a later clean run that overwrote sh2perf.log after the Event Log crash.
+                    var maxLogTimeUtc = latest.TimeUtc.AddMinutes(2);
+                    bool sh2Matches = sh2Changed && sh2Snap.LastWriteUtc <= maxLogTimeUtc;
+                    bool sh2P2Matches = sh2P2Changed && sh2P2Snap.LastWriteUtc <= maxLogTimeUtc;
+                    bool d3d9Matches = d3d9Changed && d3d9Snap.LastWriteUtc <= maxLogTimeUtc;
+                    var note = ((sh2Changed && !sh2Matches) || (sh2P2Changed && !sh2P2Matches) || (d3d9Changed && !d3d9Matches))
+                        ? "\nNote: Newer log files in gameDir were skipped because they were written after this Event Log crash."
+                        : string.Empty;
                     var bundle = BuildLogBundle(
                         summary: $"Detected offline Windows Event Log {(isHang ? "Application Hang (1002)" : "Application Error (1000)")} for StrongholdLegends.exe\n" +
-                                 $"Events Found: {events.Count}\nLatest Event Time (UTC): {latest.TimeUtc:O}",
+                                 $"Events Found: {events.Count}\nLatest Event Time (UTC): {latest.TimeUtc:O}{note}",
                         eventLogText: string.Join("\n\n---\n\n", events.Select(e => e.Text)),
-                        sh2Path: sh2Changed ? sh2Path : null,
-                        sh2P2Path: sh2P2Changed ? sh2P2Path : null,
-                        d3d9Path: d3d9Changed ? d3d9Path : null,
+                        sh2Path: sh2Matches ? sh2Path : null,
+                        sh2P2Path: sh2P2Matches ? sh2P2Path : null,
+                        d3d9Path: d3d9Matches ? d3d9Path : null,
                         freezePath: null,
                         freezeStartOffset: 0);
 
-                    SaveCrashSnapshot(gameDir, sh2Changed ? sh2Path : null, d3d9Changed ? d3d9Path : null, null, sh2P2Changed ? sh2P2Path : null);
+                    SaveCrashSnapshot(gameDir, sh2Matches ? sh2Path : null, d3d9Matches ? d3d9Path : null, null, sh2P2Matches ? sh2P2Path : null);
                     TelemetryService.Instance.ReportEvent(
                         source: "game",
                         severity: "fatal",
