@@ -101,6 +101,8 @@ public sealed class ApiClient : IDisposable
             if (!resp.IsSuccessStatusCode)
             {
                 diagLog?.Invoke($"status={(int)resp.StatusCode} http={httpVer} cache={xCache} timing={srvTiming} ms={sw.ElapsedMilliseconds}");
+                if ((int)resp.StatusCode >= 500)
+                    TelemetryService.Instance.ReportEvent("download", "warning", "pack_index_http_error", $"HTTP_{(int)resp.StatusCode}", $"Pack index returned HTTP {(int)resp.StatusCode} for {gameId}");
                 return null;
             }
 
@@ -164,6 +166,7 @@ public sealed class ApiClient : IDisposable
         catch (Exception ex)
         {
             diagLog?.Invoke($"error={ex.GetType().Name}:{ex.Message} ms={sw.ElapsedMilliseconds}");
+            TelemetryService.Instance.LogLocalOnly("warning", "download", "pack_index_error", $"TryGetPackIndexAsync failed for {gameId}", ex);
             return null;
         }
     }
@@ -202,7 +205,17 @@ public sealed class ApiClient : IDisposable
             return await Http.GetFromJsonAsync<GameContentDto>(
                 $"{BaseUrl}/api/game/{Uri.EscapeDataString(gameId)}/content", ct).ConfigureAwait(false);
         }
-        catch { return null; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            TelemetryService.Instance.ReportException(
+                ex, "launcher", "content_fetch_error", "warning",
+                $"Failed to fetch content for {gameId}", skipIfTransientOffline: true);
+            return null;
+        }
     }
 
     // --- Auth ---
@@ -213,7 +226,11 @@ public sealed class ApiClient : IDisposable
             using var resp = await Http.PostAsJsonAsync($"{BaseUrl}/api/auth/login", new { username, password }, ct).ConfigureAwait(false);
             var text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
+            {
+                if ((int)resp.StatusCode >= 500)
+                    TelemetryService.Instance.ReportEvent("auth", "error", "auth_server_error", $"HTTP_{(int)resp.StatusCode}", $"Login returned HTTP {(int)resp.StatusCode}", details: text.Length > 1000 ? text[..1000] : text);
                 return (false, ExtractMsg(text) ?? "ورود ناموفق بود.", null);
+            }
 
             using var doc = JsonDocument.Parse(text);
             var root = doc.RootElement;
@@ -225,7 +242,11 @@ public sealed class ApiClient : IDisposable
                 exp);
             return (true, null, sess);
         }
-        catch (Exception ex) { return (false, $"خطا در ارتباط با سرور: {ex.Message}", null); }
+        catch (Exception ex)
+        {
+            TelemetryService.Instance.ReportException(ex, "auth", "login_exception", "error", "Login request failed", skipIfTransientOffline: true);
+            return (false, $"خطا در ارتباط با سرور: {ex.Message}", null);
+        }
     }
 
     public async Task<(bool Ok, string? Error, StoredSession? Session)> RegisterAsync(
@@ -236,7 +257,11 @@ public sealed class ApiClient : IDisposable
             using var resp = await Http.PostAsJsonAsync($"{BaseUrl}/api/auth/register", new { username, email, phone, password }, ct).ConfigureAwait(false);
             var text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
+            {
+                if ((int)resp.StatusCode >= 500)
+                    TelemetryService.Instance.ReportEvent("auth", "error", "auth_server_error", $"HTTP_{(int)resp.StatusCode}", $"Register returned HTTP {(int)resp.StatusCode}", details: text.Length > 1000 ? text[..1000] : text);
                 return (false, ExtractMsg(text) ?? "ثبت‌نام ناموفق بود.", null);
+            }
 
             using var doc = JsonDocument.Parse(text);
             var root = doc.RootElement;
@@ -248,12 +273,39 @@ public sealed class ApiClient : IDisposable
                 exp);
             return (true, null, sess);
         }
-        catch (Exception ex) { return (false, $"خطا در ارتباط با سرور: {ex.Message}", null); }
+        catch (Exception ex)
+        {
+            TelemetryService.Instance.ReportException(ex, "auth", "register_exception", "error", "Register request failed", skipIfTransientOffline: true);
+            return (false, $"خطا در ارتباط با سرور: {ex.Message}", null);
+        }
     }
 
     public async Task LogoutAsync()
     {
         try { using var _ = await Http.PostAsync($"{BaseUrl}/api/auth/logout", null).ConfigureAwait(false); } catch { }
+    }
+
+    // --- Telemetry & Error Reporting ---
+    public async Task<(bool Ok, int StatusCode, ErrorReportBatchResponseDto? Body)> SendErrorReportsBatchAsync(
+        IReadOnlyList<ErrorReportDto> reports, CancellationToken ct = default)
+    {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
+        using var resp = await Http.PostAsJsonAsync(
+            $"{BaseUrl}/api/telemetry/errors/batch",
+            new ErrorReportBatchDto { Reports = reports.ToList() },
+            timeoutCts.Token).ConfigureAwait(false);
+
+        if (!resp.IsSuccessStatusCode)
+            return (false, (int)resp.StatusCode, null);
+
+        ErrorReportBatchResponseDto? body = null;
+        try
+        {
+            body = await resp.Content.ReadFromJsonAsync<ErrorReportBatchResponseDto>(cancellationToken: timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch { }
+        return (true, (int)resp.StatusCode, body);
     }
 
     // --- Tickets ---
@@ -288,11 +340,20 @@ public sealed class ApiClient : IDisposable
             using var resp = await Http.PostAsync($"{BaseUrl}/api/tickets", form, ct).ConfigureAwait(false);
             var text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
+            {
+                if ((int)resp.StatusCode >= 500)
+                    TelemetryService.Instance.ReportEvent("ticket", "error", "ticket_server_error", $"HTTP_{(int)resp.StatusCode}", $"CreateTicket returned HTTP {(int)resp.StatusCode}", details: text.Length > 1000 ? text[..1000] : text);
                 return (false, ExtractMsg(text) ?? "ثبت تیکت ناموفق بود.", 0);
+            }
             using var doc = JsonDocument.Parse(text);
             return (true, null, doc.RootElement.GetProperty("id").GetInt64());
         }
-        catch (Exception ex) { return (false, ex.Message, 0); }
+        catch (Exception ex)
+        {
+            if (ex is not OperationCanceledException)
+                TelemetryService.Instance.ReportException(ex, "ticket", "ticket_create_error", "error", "CreateTicket failed", skipIfTransientOffline: true);
+            return (false, ex.Message, 0);
+        }
         finally { if (attStream != null) await attStream.DisposeAsync(); }
     }
 
@@ -310,9 +371,16 @@ public sealed class ApiClient : IDisposable
             }
             using var resp = await Http.PostAsync($"{BaseUrl}/api/tickets/{id}/reply", form, ct).ConfigureAwait(false);
             var text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode && (int)resp.StatusCode >= 500)
+                TelemetryService.Instance.ReportEvent("ticket", "error", "ticket_server_error", $"HTTP_{(int)resp.StatusCode}", $"ReplyTicket #{id} returned HTTP {(int)resp.StatusCode}", details: text.Length > 1000 ? text[..1000] : text);
             return resp.IsSuccessStatusCode ? (true, null) : (false, ExtractMsg(text) ?? "ارسال پاسخ ناموفق بود.");
         }
-        catch (Exception ex) { return (false, ex.Message); }
+        catch (Exception ex)
+        {
+            if (ex is not OperationCanceledException)
+                TelemetryService.Instance.ReportException(ex, "ticket", "ticket_reply_error", "error", $"ReplyTicket #{id} failed", skipIfTransientOffline: true);
+            return (false, ex.Message);
+        }
         finally { if (attStream != null) await attStream.DisposeAsync(); }
     }
 

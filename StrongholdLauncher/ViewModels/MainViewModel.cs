@@ -136,6 +136,7 @@ public sealed class MainViewModel : ObservableObject
     private readonly ApiClient _api;
     private readonly DownloadEngine _downloader;
     private readonly LauncherUpdater _launcherUpdater;
+    private readonly GameCrashMonitorService _gameCrashMonitor = new();
 
     private CancellationTokenSource? _downloadCts;
     private GameManifest? _remoteManifest;
@@ -372,6 +373,11 @@ public sealed class MainViewModel : ObservableObject
         _launcherUpdater = new LauncherUpdater(_api);
 
         Hardware = _hwService.Detect();
+        TelemetryService.Instance.Configure(
+            _api,
+            getUsername: () => _session?.Username,
+            getGameVersion: () => string.IsNullOrWhiteSpace(Settings.InstalledGameVersion) ? (_isGameInstalled ? "installed_unknown" : "not_installed") : Settings.InstalledGameVersion,
+            getSystemInfo: () => _hwService.BuildDiagnosticReport(Hardware, string.Empty, Settings.InstalledGameVersion, LauncherUpdater.CurrentVersion));
         var primaryGpu = Hardware.Gpus.FirstOrDefault();
         PrimaryGpuName = primaryGpu?.Name ?? "نامشخص";
         PrimaryGpuVram = primaryGpu != null ? $"{primaryGpu.VramDisplay} VRAM" : "نامشخص";
@@ -482,7 +488,10 @@ public sealed class MainViewModel : ObservableObject
         UpdateInstallDiskSpace();
 
         if (!skipOnlineInit)
+        {
+            _ = _gameCrashMonitor.ScanUnreportedGameCrashesAsync(Settings.GameInstallDir, Settings.InstalledGameVersion);
             _ = InitializeOnlineAsync();
+        }
         else
             StatusMessage = "آماده دانلود نسخه بازسازی‌شده بازی.";
     }
@@ -1183,6 +1192,7 @@ public sealed class MainViewModel : ObservableObject
         LoggedInUser = _session.Username;
         IsAuthenticated = true;
         IsAuthOverlayOpen = false;
+        TelemetryService.Instance.TriggerFlush(delayNow: false);
         _ = LoadTicketsAsync();
     }
 
@@ -1203,7 +1213,16 @@ public sealed class MainViewModel : ObservableObject
     private void LoadGameConfigIntoUi()
     {
         if (!Directory.Exists(Settings.GameInstallDir)) return;
-        var cfg = _gameCfgService.Read(Settings.GameInstallDir);
+        GameConfigValues cfg;
+        try
+        {
+            cfg = _gameCfgService.Read(Settings.GameInstallDir);
+        }
+        catch (Exception ex)
+        {
+            TelemetryService.Instance.ReportException(ex, "config", "game_config_read_error", "error", $"Failed reading game config from '{Settings.GameInstallDir}'");
+            return;
+        }
         _settingPersianLang = cfg.Language != "en";
         _settingDxvkHud = cfg.ShowDxvkHud;
         _settingDifficulty = cfg.Difficulty;
@@ -1318,7 +1337,11 @@ public sealed class MainViewModel : ObservableObject
             var updTask = _launcherUpdater.CheckAsync();
             var contentTask = _api.GetContentAsync(GameId);
             Task<(GameManifest, bool)>? manTask = null;
-            try { manTask = _api.GetSignedManifestAsync(GameId); } catch { }
+            try { manTask = _api.GetSignedManifestAsync(GameId); }
+            catch (Exception ex)
+            {
+                TelemetryService.Instance.ReportException(ex, "launcher", "manifest_init_error", "warning", "Failed to initiate manifest request", skipIfTransientOffline: true);
+            }
 
             await Task.WhenAll(updTask, contentTask);
             var upd = await updTask;
@@ -1383,6 +1406,12 @@ public sealed class MainViewModel : ObservableObject
                 }
                 catch (Exception ex)
                 {
+                    TelemetryService.Instance.ReportException(
+                        ex, "launcher",
+                        ex is InvalidDataException ? "manifest_signature_or_data_error" : "manifest_fetch_error",
+                        ex is InvalidDataException ? "error" : "warning",
+                        "Failed to fetch or verify game manifest on startup",
+                        skipIfTransientOffline: true);
                     StatusMessage = _isGameInstalled ? "حالت آفلاین — بازی آماده اجراست." : CleanNetworkError(ex.Message);
                 }
             }
@@ -1393,6 +1422,7 @@ public sealed class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            TelemetryService.Instance.ReportException(ex, "launcher", "init_online_error", "warning", "InitializeOnlineAsync failed", skipIfTransientOffline: true);
             IsServerOnline = false;
             StatusMessage = _isGameInstalled ? "حالت آفلاین — بازی آماده اجراست." : CleanNetworkError(ex.Message);
         }
@@ -1446,18 +1476,25 @@ public sealed class MainViewModel : ObservableObject
     {
         if (Settings.UseCustomRelayOverride || Settings.CachedRemoteRelay is null) return;
         if (string.IsNullOrWhiteSpace(Settings.CachedRemoteRelay.RelayServer)) return;
-        if (GameConfigService.ApplyRemoteRelay(Settings.GameInstallDir, Settings.CachedRemoteRelay))
+        try
         {
-            _settingRelayServer = Settings.CachedRemoteRelay.RelayServer.Trim();
-            _settingRelayProto = Settings.CachedRemoteRelay.RelayProto;
-            _settingRelayTcpPort = Settings.CachedRemoteRelay.RelayTcpPort;
-            _settingRelayRoom = Settings.CachedRemoteRelay.RelayRoom ?? "";
-            _settingRelayKey = Settings.CachedRemoteRelay.RelayKey ?? "";
-            OnPropertyChanged(nameof(SettingRelayServer));
-            OnPropertyChanged(nameof(SettingRelayProto));
-            OnPropertyChanged(nameof(SettingRelayTcpPort));
-            OnPropertyChanged(nameof(SettingRelayRoom));
-            OnPropertyChanged(nameof(SettingRelayKey));
+            if (GameConfigService.ApplyRemoteRelay(Settings.GameInstallDir, Settings.CachedRemoteRelay))
+            {
+                _settingRelayServer = Settings.CachedRemoteRelay.RelayServer.Trim();
+                _settingRelayProto = Settings.CachedRemoteRelay.RelayProto;
+                _settingRelayTcpPort = Settings.CachedRemoteRelay.RelayTcpPort;
+                _settingRelayRoom = Settings.CachedRemoteRelay.RelayRoom ?? "";
+                _settingRelayKey = Settings.CachedRemoteRelay.RelayKey ?? "";
+                OnPropertyChanged(nameof(SettingRelayServer));
+                OnPropertyChanged(nameof(SettingRelayProto));
+                OnPropertyChanged(nameof(SettingRelayTcpPort));
+                OnPropertyChanged(nameof(SettingRelayRoom));
+                OnPropertyChanged(nameof(SettingRelayKey));
+            }
+        }
+        catch (Exception ex)
+        {
+            TelemetryService.Instance.ReportException(ex, "config", "relay_sync_error", "warning", "Failed to apply remote relay config to sh2perf.ini");
         }
     }
 
@@ -1491,6 +1528,9 @@ public sealed class MainViewModel : ObservableObject
         if (!File.Exists(exePath) || !File.Exists(asiPath))
         {
             var missing = !File.Exists(exePath) ? "StrongholdLegends.exe" : "sh2perf.asi";
+            TelemetryService.Instance.ReportEvent(
+                "launcher", "error", "av_blocked", "MISSING_GAME_FILE",
+                $"Cannot launch game: missing '{missing}' in '{Settings.GameInstallDir}'.");
             ShowAvBlockedAlert(missing);
             return;
         }
@@ -1501,20 +1541,31 @@ public sealed class MainViewModel : ObservableObject
             var effTier = _hwService.ResolveEffectiveTier(Settings.SelectedCpuTier, Hardware);
             GameConfigService.ApplyCpuVariantIfPresent(Settings.GameInstallDir, effTier);
             SyncRemoteRelayIfAuto();
-            Process.Start(new ProcessStartInfo
+            var launchUtc = DateTime.UtcNow;
+            var proc = Process.Start(new ProcessStartInfo
             {
                 FileName = exePath,
                 WorkingDirectory = Settings.GameInstallDir,
                 UseShellExecute = true
             });
+            if (proc != null)
+                _gameCrashMonitor.MonitorGameProcess(proc, Settings.GameInstallDir, Settings.InstalledGameVersion, launchUtc);
             StatusMessage = "بازی اجرا شد. از بازی لذت ببرید!";
         }
         catch (Exception ex) when (DownloadEngine.IsAvBlockException(ex))
         {
+            TelemetryService.Instance.ReportException(
+                ex, "launcher", "av_blocked", "error",
+                "Windows/AV blocked StrongholdLegends.exe launch",
+                extraContext: $"GameDir: {Settings.GameInstallDir}");
             ShowAvBlockedAlert("StrongholdLegends.exe");
         }
         catch (Exception ex)
         {
+            TelemetryService.Instance.ReportException(
+                ex, "launcher", "launch_error", "error",
+                "Failed to launch StrongholdLegends.exe",
+                extraContext: $"GameDir: {Settings.GameInstallDir}");
             StatusMessage = $"خطا در اجرای بازی: {ex.Message}";
         }
     }
@@ -1629,7 +1680,14 @@ public sealed class MainViewModel : ObservableObject
                 await RebuildCachesAsync();
 
             if (blockedFiles.Count > 0)
-                ShowAvBlockedAlert(string.Join("، ", blockedFiles.Distinct()));
+            {
+                var filesJoined = string.Join("، ", blockedFiles.Distinct());
+                TelemetryService.Instance.ReportEvent(
+                    "download", "warning", "av_blocked", "AV_BLOCKED_FILES",
+                    $"Antivirus blocked {blockedFiles.Distinct().Count()} file(s) during install/update: {filesJoined}",
+                    logBundle: TelemetryService.BuildLauncherLogBundle(includeDownloadLog: true));
+                ShowAvBlockedAlert(filesJoined);
+            }
             else
                 StatusMessage = $"نسخه v{manifest.Version} با موفقیت نصب/به‌روزرسانی شد!";
 
@@ -1645,10 +1703,19 @@ public sealed class MainViewModel : ObservableObject
         }
         catch (BlockedFileException bfe)
         {
+            TelemetryService.Instance.ReportException(
+                bfe, "download", "av_blocked", "error",
+                $"Blocked file during download/verify: {bfe.FilePath}",
+                logBundle: TelemetryService.BuildLauncherLogBundle(includeDownloadLog: true));
             ShowAvBlockedAlert(bfe.FilePath);
         }
         catch (Exception ex)
         {
+            TelemetryService.Instance.ReportException(
+                ex, "download", "download_error", "error",
+                $"Download/update failed (forceVerify={forceVerifyAll}, target={_remoteManifest?.Version ?? "?"})",
+                extraContext: $"InstallDir: {Settings.GameInstallDir}\nConcurrency: {Settings.MaxConcurrentDownloads}",
+                logBundle: TelemetryService.BuildLauncherLogBundle(includeDownloadLog: true));
             _hasResumableDownload = Directory.Exists(Path.Combine(Settings.GameInstallDir, ".launcher_staging"));
             OnPropertyChanged(nameof(ShowProgressBar));
             StatusMessage = CleanNetworkError(ex.Message);
@@ -1741,8 +1808,25 @@ public sealed class MainViewModel : ObservableObject
                 });
             }, CancellationToken.None);
 
+            if (!ok)
+            {
+                TelemetryService.Instance.ReportEvent(
+                    "cache", "warning", "cache_error",
+                    _cacheService.LastExitCode.HasValue ? $"EXIT_{_cacheService.LastExitCode.Value}" : "CACHE_BUILDER_MISSING",
+                    $"cache_builder failed (exitCode={_cacheService.LastExitCode?.ToString() ?? "null"}) for '{Settings.GameInstallDir}'",
+                    logBundle: _cacheService.LastOutputLog);
+            }
             ProgressPercent = ok ? 100 : ProgressPercent;
             StatusMessage = ok ? "کش‌های UI و شیدر با موفقیت ساخته شدند!" : "ساخت کش کامل نشد (بازی موقع اجرا می‌سازد).";
+        }
+        catch (Exception ex)
+        {
+            TelemetryService.Instance.ReportException(
+                ex, "cache", "cache_error", "error",
+                "RebuildCachesAsync threw an exception",
+                extraContext: $"GameDir: {Settings.GameInstallDir}",
+                logBundle: _cacheService.LastOutputLog);
+            StatusMessage = "خطا در اجرای ابزار ساخت کش (بازی هنگام اجرا می‌سازد).";
         }
         finally
         {
@@ -1825,6 +1909,10 @@ public sealed class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            TelemetryService.Instance.ReportException(
+                ex, "updater", "launcher_update_error", "error",
+                $"Launcher self-update failed (current=v{LauncherUpdater.CurrentVersion}, target=v{_pendingLauncherUpdate?.LatestVersion ?? "?"})",
+                logBundle: TelemetryService.BuildLauncherLogBundle(includeDownloadLog: false));
             var clean = CleanNetworkError(ex.Message);
             LauncherUpdateError = clean;
             StatusMessage = clean;
@@ -1879,6 +1967,7 @@ public sealed class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            TelemetryService.Instance.ReportException(ex, "ticket", "ticket_list_error", "warning", "Failed to load user tickets", skipIfTransientOffline: true);
             TicketFeedbackIsError = true;
             TicketFeedback = CleanNetworkError(ex.Message);
         }
@@ -1902,6 +1991,7 @@ public sealed class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            TelemetryService.Instance.ReportException(ex, "ticket", "ticket_detail_error", "warning", $"Failed to open ticket #{id}", skipIfTransientOffline: true);
             TicketFeedbackIsError = true;
             TicketFeedback = CleanNetworkError(ex.Message);
         }
@@ -2013,21 +2103,31 @@ public sealed class MainViewModel : ObservableObject
         {
             var useRemote = !Settings.UseCustomRelayOverride && Settings.CachedRemoteRelay != null &&
                             !string.IsNullOrWhiteSpace(Settings.CachedRemoteRelay.RelayServer);
-            _gameCfgService.Write(Settings.GameInstallDir, new GameConfigValues
+            try
             {
-                Language = SettingPersianLang ? "fa" : "en",
-                ShowDxvkHud = SettingDxvkHud,
-                Difficulty = SettingDifficulty,
-                MultiplayerMode = SettingMpMode,
-                PeerIp = SettingPeerIp,
-                Port = SettingPort,
-                RelayServer = useRemote ? Settings.CachedRemoteRelay!.RelayServer : SettingRelayServer,
-                RelayProto = useRemote ? Settings.CachedRemoteRelay!.RelayProto : SettingRelayProto,
-                RelayTcpPort = useRemote ? Settings.CachedRemoteRelay!.RelayTcpPort : SettingRelayTcpPort,
-                RelayRoom = useRemote ? (Settings.CachedRemoteRelay!.RelayRoom ?? "") : SettingRelayRoom,
-                RelayKey = useRemote ? (Settings.CachedRemoteRelay!.RelayKey ?? "") : SettingRelayKey,
-                ConfiguredCpuTier = Settings.SelectedCpuTier
-            }, effTier);
+                _gameCfgService.Write(Settings.GameInstallDir, new GameConfigValues
+                {
+                    Language = SettingPersianLang ? "fa" : "en",
+                    ShowDxvkHud = SettingDxvkHud,
+                    Difficulty = SettingDifficulty,
+                    MultiplayerMode = SettingMpMode,
+                    PeerIp = SettingPeerIp,
+                    Port = SettingPort,
+                    RelayServer = useRemote ? Settings.CachedRemoteRelay!.RelayServer : SettingRelayServer,
+                    RelayProto = useRemote ? Settings.CachedRemoteRelay!.RelayProto : SettingRelayProto,
+                    RelayTcpPort = useRemote ? Settings.CachedRemoteRelay!.RelayTcpPort : SettingRelayTcpPort,
+                    RelayRoom = useRemote ? (Settings.CachedRemoteRelay!.RelayRoom ?? "") : SettingRelayRoom,
+                    RelayKey = useRemote ? (Settings.CachedRemoteRelay!.RelayKey ?? "") : SettingRelayKey,
+                    ConfiguredCpuTier = Settings.SelectedCpuTier
+                }, effTier);
+            }
+            catch (Exception ex)
+            {
+                TelemetryService.Instance.ReportException(ex, "config", "game_config_write_error", "error", $"Failed writing game config to '{Settings.GameInstallDir}'");
+                IsGameSettingsModalOpen = false;
+                StatusMessage = $"خطا در ذخیره تنظیمات بازی: {ex.Message}";
+                return;
+            }
         }
 
         IsGameSettingsModalOpen = false;
@@ -2050,9 +2150,19 @@ public sealed class MainViewModel : ObservableObject
         Settings.AutoBuildCachesAfterUpdate = true;
         Settings.RequireManifestSignature = true;
         Settings.ManifestPublicKeyBase64 = ApiClient.EmbeddedManifestPublicKey;
-        _settingsStore.Save(Settings);
+        try
+        {
+            _settingsStore.Save(Settings);
+        }
+        catch (Exception ex)
+        {
+            TelemetryService.Instance.ReportException(ex, "config", "settings_save_error", "error", "Failed to save launcher settings.json");
+            SettingsSavedToast = $"خطا در ذخیره تنظیمات: {ex.Message}";
+            return;
+        }
         _api.UpdateConfig(Settings, _session?.Token);
         OnPropertyChanged(nameof(ServerStatusLabel));
+        TelemetryService.Instance.TriggerFlush(delayNow: false);
 
         RefreshLocalGameState();
         var serverChanged = !string.Equals(oldEffectiveUrl, _api.BaseUrl, StringComparison.OrdinalIgnoreCase);

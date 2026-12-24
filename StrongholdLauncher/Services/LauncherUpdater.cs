@@ -39,7 +39,12 @@ public sealed class LauncherUpdater
         {
             var payload = new { CurrentVersions = new Dictionary<string, string> { [CoreItemName] = CurrentVersion } };
             using var resp = await _api.Http.PostAsJsonAsync($"{_api.BaseUrl}/api/updates/{ProjectName}/check", payload, ct).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode) return null;
+            if (!resp.IsSuccessStatusCode)
+            {
+                if ((int)resp.StatusCode >= 500)
+                    TelemetryService.Instance.ReportEvent("updater", "warning", "update_check_http_error", $"HTTP_{(int)resp.StatusCode}", $"Launcher update check returned HTTP {(int)resp.StatusCode}");
+                return null;
+            }
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
             if (!doc.RootElement.TryGetProperty("core", out var core)) return null;
             var latest = core.GetProperty("latestVersion").GetString() ?? CurrentVersion;
@@ -56,7 +61,15 @@ public sealed class LauncherUpdater
             }
             return new LauncherUpdateInfo(latest, notes, hasUpd, hasUpd && isMandatory);
         }
-        catch { return null; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch (Exception ex)
+        {
+            TelemetryService.Instance.ReportException(ex, "updater", "update_check_error", "warning", "Launcher update check failed", skipIfTransientOffline: true);
+            return null;
+        }
     }
 
     public async Task<bool> DownloadAndApplyAsync(IProgress<LauncherUpdateProgress>? progress = null, CancellationToken ct = default)

@@ -1,0 +1,656 @@
+using System.Diagnostics;
+using System.Diagnostics.Eventing.Reader;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace StrongholdLauncher.Services;
+
+/// <summary>
+/// Watches StrongholdLegends.exe launched by the launcher AND scans on startup for any unreported
+/// game crashes/faults/DXVK errors that occurred while the launcher was closed (or launched directly).
+/// Snapshots logs into logs\crash_snapshots\ so sh2perf.log overwrites on relaunch never destroy evidence.
+/// </summary>
+public sealed class GameCrashMonitorService
+{
+    private const int MaxSnapshots = 10;
+    private static readonly string StatePath = Path.Combine(TelemetryService.LogsDir, "game_watch_state.json");
+    private static readonly object StateLock = new();
+    private static readonly Regex DxvkErrRx = new(@"^\s*err:\s+|VK_ERROR_(DEVICE_LOST|OUT_OF_DEVICE_MEMORY|OUT_OF_HOST_MEMORY)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex Sh2CrashRx = new(@"^CRASH\?", RegexOptions.Compiled);
+
+    private sealed class WatchState
+    {
+        public DateTime LastSh2PerfWriteUtc { get; set; }
+        public string LastSh2PerfHash { get; set; } = string.Empty;
+        public DateTime LastSh2PerfP2WriteUtc { get; set; }
+        public string LastSh2PerfP2Hash { get; set; } = string.Empty;
+        public DateTime LastD3d9WriteUtc { get; set; }
+        public string LastD3d9Hash { get; set; } = string.Empty;
+        public DateTime LastFreezeWriteUtc { get; set; }
+        public long LastFreezeLength { get; set; }
+        public long LastEventLogRecordId { get; set; }
+        public DateTime InitializedUtc { get; set; }
+    }
+
+    private sealed record FileSnap(bool Exists, DateTime LastWriteUtc, long Length, string Hash);
+
+    public static string DescribeExitCode(int exitCode)
+    {
+        var hex = unchecked((uint)exitCode);
+        return hex switch
+        {
+            0x00000000 => "CLEAN_EXIT",
+            0xC0000005 => "ACCESS_VIOLATION",
+            0xC0000409 => "STACK_BUFFER_OVERRUN",
+            0xC00000FD => "STACK_OVERFLOW",
+            0xC0000374 => "HEAP_CORRUPTION",
+            0x40000015 => "FATAL_APP_EXIT",
+            0xE06D7363 => "UNHANDLED_CPP_EXCEPTION",
+            0xC000001D => "ILLEGAL_INSTRUCTION",
+            0xC0000006 => "IN_PAGE_ERROR",
+            0xC0000094 => "INTEGER_DIVIDE_BY_ZERO",
+            0xC0000135 => "DLL_NOT_FOUND",
+            0xC000007B => "INVALID_IMAGE_FORMAT",
+            0xC0000142 => "DLL_INIT_FAILED",
+            0x80000003 => "BREAKPOINT",
+            0x00000001 => "TERMINATED_OR_EXIT_1",
+            _ => $"EXIT_0x{hex:X8}"
+        };
+    }
+
+    public void MonitorGameProcess(Process proc, string gameDir, string gameVersion, DateTime launchUtc)
+    {
+        var preFreezeLen = GetFileLengthSafe(Path.Combine(gameDir, "freeze_report.log"));
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await proc.WaitForExitAsync().ConfigureAwait(false);
+                var durationSec = Math.Max(0, (DateTime.UtcNow - launchUtc).TotalSeconds);
+                int exitCode;
+                try { exitCode = proc.ExitCode; } catch { exitCode = 0; }
+
+                // Give OS / DXVK / sh2perf.asi / WER a moment to flush log files and event logs
+                await Task.Delay(700).ConfigureAwait(false);
+
+                AnalyzeAndReportSession(gameDir, gameVersion, launchUtc, exitCode, durationSec, preFreezeLen);
+            }
+            catch (Exception ex)
+            {
+                TelemetryService.Instance.LogLocalOnly("warning", "game", "monitor_error", "Game process monitor failed", ex);
+            }
+            finally
+            {
+                try { proc.Dispose(); } catch { }
+            }
+        });
+    }
+
+    public Task ScanUnreportedGameCrashesAsync(string gameDir, string gameVersion)
+    {
+        return Task.Run(() =>
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(gameDir) || !Directory.Exists(gameDir)) return;
+                // Don't inspect active logs while the game is running
+                if (IsGameRunning()) return;
+
+                var state = LoadState();
+                var isFirstInit = state.InitializedUtc == DateTime.MinValue;
+                var fallbackSinceUtc = DateTime.UtcNow.AddHours(-48);
+                if (isFirstInit)
+                {
+                    state.InitializedUtc = DateTime.UtcNow;
+                }
+
+                // 1) Check Windows Application Event Log for StrongholdLegends.exe crashes / hangs
+                var (events, maxRecordId) = QueryWindowsCrashEvents(
+                    sinceUtc: isFirstInit ? fallbackSinceUtc : DateTime.UtcNow.AddDays(-14),
+                    afterRecordId: state.LastEventLogRecordId);
+
+                if (maxRecordId > state.LastEventLogRecordId)
+                    state.LastEventLogRecordId = maxRecordId;
+
+                var sh2Path = Path.Combine(gameDir, "sh2perf.log");
+                var sh2P2Path = Path.Combine(gameDir, "sh2perf_p2.log");
+                var d3d9Path = Path.Combine(gameDir, "StrongholdLegends_d3d9.log");
+                var freezePath = Path.Combine(gameDir, "freeze_report.log");
+
+                var sh2Snap = TakeSnapshot(sh2Path);
+                var sh2P2Snap = TakeSnapshot(sh2P2Path);
+                var d3d9Snap = TakeSnapshot(d3d9Path);
+
+                bool sh2Changed = sh2Snap.Exists &&
+                    (sh2Snap.LastWriteUtc > (isFirstInit ? fallbackSinceUtc : state.LastSh2PerfWriteUtc) ||
+                     (!isFirstInit && !string.IsNullOrEmpty(sh2Snap.Hash) && sh2Snap.Hash != state.LastSh2PerfHash));
+
+                bool sh2P2Changed = sh2P2Snap.Exists &&
+                    (sh2P2Snap.LastWriteUtc > (isFirstInit ? fallbackSinceUtc : state.LastSh2PerfP2WriteUtc) ||
+                     (!isFirstInit && !string.IsNullOrEmpty(sh2P2Snap.Hash) && sh2P2Snap.Hash != state.LastSh2PerfP2Hash));
+
+                bool d3d9Changed = d3d9Snap.Exists &&
+                    (d3d9Snap.LastWriteUtc > (isFirstInit ? fallbackSinceUtc : state.LastD3d9WriteUtc) ||
+                     (!isFirstInit && !string.IsNullOrEmpty(d3d9Snap.Hash) && d3d9Snap.Hash != state.LastD3d9Hash));
+
+                bool sh2HasCrash = sh2Changed && FileContainsRegex(sh2Path, Sh2CrashRx);
+                bool sh2P2HasCrash = sh2P2Changed && FileContainsRegex(sh2P2Path, Sh2CrashRx);
+                bool d3d9HasErr = d3d9Changed && FileContainsRegex(d3d9Path, DxvkErrRx);
+
+                // Always report newly discovered Windows Event Log crashes/hangs
+                if (events.Count > 0)
+                {
+                    var latest = events.OrderByDescending(e => e.TimeUtc).First();
+                    var isHang = latest.EventId == 1002;
+                    var bundle = BuildLogBundle(
+                        summary: $"Detected offline Windows Event Log {(isHang ? "Application Hang (1002)" : "Application Error (1000)")} for StrongholdLegends.exe\n" +
+                                 $"Events Found: {events.Count}\nLatest Event Time (UTC): {latest.TimeUtc:O}",
+                        eventLogText: string.Join("\n\n---\n\n", events.Select(e => e.Text)),
+                        sh2Path: sh2Changed ? sh2Path : null,
+                        sh2P2Path: sh2P2Changed ? sh2P2Path : null,
+                        d3d9Path: d3d9Changed ? d3d9Path : null,
+                        freezePath: null,
+                        freezeStartOffset: 0);
+
+                    SaveCrashSnapshot(gameDir, sh2Changed ? sh2Path : null, d3d9Changed ? d3d9Path : null, null, sh2P2Changed ? sh2P2Path : null);
+                    TelemetryService.Instance.ReportEvent(
+                        source: "game",
+                        severity: "fatal",
+                        category: isHang ? "game_hang" : "game_crash",
+                        errorType: isHang ? "APP_HANG_1002" : "APP_CRASH_1000",
+                        message: isHang
+                            ? "StrongholdLegends.exe stopped responding (Windows Event 1002)."
+                            : $"StrongholdLegends.exe crashed ({ExtractFaultModule(latest.Text)}).",
+                        details: latest.Text,
+                        logBundle: bundle,
+                        occurredUtc: latest.TimeUtc);
+                }
+                else if (sh2HasCrash || sh2P2HasCrash || d3d9HasErr)
+                {
+                    var bundle = BuildLogBundle(
+                        summary: "Detected unreported game log issue on launcher startup.",
+                        eventLogText: null,
+                        sh2Path: sh2HasCrash ? sh2Path : null,
+                        sh2P2Path: sh2P2HasCrash ? sh2P2Path : null,
+                        d3d9Path: d3d9HasErr ? d3d9Path : null,
+                        freezePath: null,
+                        freezeStartOffset: 0);
+
+                    SaveCrashSnapshot(gameDir, sh2HasCrash ? sh2Path : null, d3d9HasErr ? d3d9Path : null, null, sh2P2HasCrash ? sh2P2Path : null);
+
+                    var sev = d3d9HasErr ? "error" : "warning";
+                    var cat = d3d9HasErr ? "game_dxvk_error" : "game_fault";
+                    var etype = d3d9HasErr ? "DXVK_ERROR" : "SH2PERF_FAULT";
+                    var summaryMsg = d3d9HasErr
+                        ? "StrongholdLegends DXVK reported rendering/Vulkan error(s) in StrongholdLegends_d3d9.log."
+                        : "sh2perf.log recorded a first-chance exception (CRASH?); verify if the game crashed.";
+
+                    var refTime = sh2HasCrash ? sh2Snap.LastWriteUtc : (sh2P2HasCrash ? sh2P2Snap.LastWriteUtc : d3d9Snap.LastWriteUtc);
+                    TelemetryService.Instance.ReportEvent(
+                        source: "game",
+                        severity: sev,
+                        category: cat,
+                        errorType: etype,
+                        message: summaryMsg,
+                        logBundle: bundle,
+                        occurredUtc: refTime);
+                }
+
+                // Update watermarks so we never report the same files again
+                if (sh2Snap.Exists) { state.LastSh2PerfWriteUtc = sh2Snap.LastWriteUtc; state.LastSh2PerfHash = sh2Snap.Hash; }
+                if (sh2P2Snap.Exists) { state.LastSh2PerfP2WriteUtc = sh2P2Snap.LastWriteUtc; state.LastSh2PerfP2Hash = sh2P2Snap.Hash; }
+                if (d3d9Snap.Exists) { state.LastD3d9WriteUtc = d3d9Snap.LastWriteUtc; state.LastD3d9Hash = d3d9Snap.Hash; }
+                var frLen = GetFileLengthSafe(freezePath);
+                if (frLen > 0) { state.LastFreezeLength = frLen; state.LastFreezeWriteUtc = File.GetLastWriteTimeUtc(freezePath); }
+                SaveState(state);
+            }
+            catch (Exception ex)
+            {
+                TelemetryService.Instance.LogLocalOnly("warning", "game", "startup_scan_error", "Failed to scan unreported game crashes", ex);
+            }
+        });
+    }
+
+    private void AnalyzeAndReportSession(string gameDir, string gameVersion, DateTime launchUtc, int exitCode, double durationSec, long preFreezeLen)
+    {
+        var sh2Path = Path.Combine(gameDir, "sh2perf.log");
+        var sh2P2Path = Path.Combine(gameDir, "sh2perf_p2.log");
+        var d3d9Path = Path.Combine(gameDir, "StrongholdLegends_d3d9.log");
+        var freezePath = Path.Combine(gameDir, "freeze_report.log");
+
+        var since = launchUtc.AddSeconds(-2);
+        var sh2Snap = TakeSnapshot(sh2Path);
+        var sh2P2Snap = TakeSnapshot(sh2P2Path);
+        var d3d9Snap = TakeSnapshot(d3d9Path);
+        var freezeExists = File.Exists(freezePath);
+        var freezeLen = GetFileLengthSafe(freezePath);
+        var freezeUpdated = freezeExists && freezeLen > preFreezeLen && File.GetLastWriteTimeUtc(freezePath) >= since;
+
+        var sh2Updated = sh2Snap.Exists && sh2Snap.LastWriteUtc >= since;
+        var sh2P2Updated = sh2P2Snap.Exists && sh2P2Snap.LastWriteUtc >= since;
+        var d3d9Updated = d3d9Snap.Exists && d3d9Snap.LastWriteUtc >= since;
+
+        var sh2HasCrash = sh2Updated && FileContainsRegex(sh2Path, Sh2CrashRx);
+        var sh2P2HasCrash = sh2P2Updated && FileContainsRegex(sh2P2Path, Sh2CrashRx);
+        var d3d9HasErr = d3d9Updated && FileContainsRegex(d3d9Path, DxvkErrRx);
+
+        var (events, maxRecId) = QueryWindowsCrashEvents(launchUtc.AddSeconds(-5), 0);
+
+        bool abnormalExit = exitCode != 0;
+        uint uExit = unchecked((uint)exitCode);
+        bool isCrashNtStatus = abnormalExit && (uExit >= 0x40000000u || exitCode < 0);
+        bool hasEventCrash = events.Count > 0;
+        bool shouldReport = abnormalExit || hasEventCrash || sh2HasCrash || sh2P2HasCrash || d3d9HasErr;
+
+        if (!shouldReport)
+        {
+            // Clean exit — update watermarks silently and do NOT spam server
+            UpdateWatermarks(sh2Snap, sh2P2Snap, d3d9Snap, freezePath, freezeLen, maxRecId);
+            return;
+        }
+
+        string severity;
+        string category;
+        string errorType;
+        string message;
+
+        if (isCrashNtStatus || hasEventCrash)
+        {
+            var isHang = events.Any(e => e.EventId == 1002);
+            severity = "fatal";
+            category = isHang ? "game_hang" : "game_crash";
+            errorType = isCrashNtStatus ? DescribeExitCode(exitCode) : (isHang ? "APP_HANG_1002" : "APP_CRASH_1000");
+            var modHint = hasEventCrash ? $" [{ExtractFaultModule(events[0].Text)}]" : ExtractFirstCrashLine(sh2HasCrash ? sh2Path : (sh2P2HasCrash ? sh2P2Path : null));
+            message = $"StrongholdLegends.exe exited abnormally with {errorType} (0x{uExit:X8}) after {durationSec:0.0}s.{modHint}";
+        }
+        else if (abnormalExit)
+        {
+            severity = (sh2HasCrash || d3d9HasErr) ? "error" : "warning";
+            category = "game_crash";
+            errorType = DescribeExitCode(exitCode);
+            message = $"StrongholdLegends.exe exited with non-zero code {exitCode} (0x{uExit:X8}) after {durationSec:0.0}s.";
+        }
+        else if (d3d9HasErr)
+        {
+            severity = "error";
+            category = "game_dxvk_error";
+            errorType = "DXVK_ERROR";
+            message = $"StrongholdLegends DXVK logged error(s) during session ({durationSec:0.0}s).";
+        }
+        else
+        {
+            severity = "warning";
+            category = "game_fault";
+            errorType = "SH2PERF_FAULT";
+            var hint = ExtractFirstCrashLine(sh2HasCrash ? sh2Path : sh2P2Path);
+            message = $"sh2perf.log recorded a first-chance fault during session ({durationSec:0.0}s; exit code 0).{hint}";
+        }
+
+        var eventText = events.Count > 0 ? string.Join("\n\n---\n\n", events.Select(e => e.Text)) : null;
+        var summary = $"Game Version: {gameVersion}\n" +
+                      $"Session Start (UTC): {launchUtc:O}\n" +
+                      $"Session Duration: {durationSec:0.0}s\n" +
+                      $"Exit Code: {exitCode} (0x{uExit:X8} — {DescribeExitCode(exitCode)})\n" +
+                      $"Flags: sh2Crash={sh2HasCrash} sh2P2Crash={sh2P2HasCrash} d3d9Err={d3d9HasErr} freezeUpdated={freezeUpdated} winEvents={events.Count}";
+
+        var bundle = BuildLogBundle(
+            summary: summary,
+            eventLogText: eventText,
+            sh2Path: sh2Updated ? sh2Path : null,
+            sh2P2Path: sh2P2Updated ? sh2P2Path : null,
+            d3d9Path: d3d9Updated ? d3d9Path : null,
+            freezePath: freezeUpdated ? freezePath : null,
+            freezeStartOffset: preFreezeLen);
+
+        if (!string.IsNullOrEmpty(sh2P2Path) && File.Exists(sh2P2Path))
+        {
+            SaveCrashSnapshot(gameDir, sh2Updated ? sh2Path : null, d3d9Updated ? d3d9Path : null, freezeUpdated ? freezePath : null, sh2P2Updated ? sh2P2Path : null);
+        }
+        else
+        {
+            SaveCrashSnapshot(gameDir, sh2Updated ? sh2Path : null, d3d9Updated ? d3d9Path : null, freezeUpdated ? freezePath : null, null);
+        }
+
+        TelemetryService.Instance.ReportEvent(
+            source: "game",
+            severity: severity,
+            category: category,
+            errorType: errorType,
+            message: message,
+            details: eventText,
+            logBundle: bundle,
+            exitCode: exitCode,
+            sessionDurationSec: durationSec,
+            bypassDedup: true);
+
+        UpdateWatermarks(sh2Snap, sh2P2Snap, d3d9Snap, freezePath, freezeLen, maxRecId);
+    }
+
+    private static string BuildLogBundle(
+        string summary,
+        string? eventLogText,
+        string? sh2Path,
+        string? sh2P2Path,
+        string? d3d9Path,
+        string? freezePath,
+        long freezeStartOffset)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("=== Game Session Summary ===");
+        sb.AppendLine(summary);
+
+        if (!string.IsNullOrWhiteSpace(eventLogText))
+        {
+            sb.AppendLine();
+            sb.AppendLine("=== Windows Application Event Log ===");
+            sb.AppendLine(eventLogText.TrimEnd());
+        }
+
+        if (!string.IsNullOrEmpty(sh2Path) && File.Exists(sh2Path))
+        {
+            sb.AppendLine();
+            sb.AppendLine("=== sh2perf.log ===");
+            sb.AppendLine(ExtractSmartLog(sh2Path, Sh2CrashRx, headLines: 30, tailLines: 100, contextBefore: 8, contextAfter: 25, maxChars: 60_000));
+        }
+
+        if (!string.IsNullOrEmpty(sh2P2Path) && File.Exists(sh2P2Path))
+        {
+            sb.AppendLine();
+            sb.AppendLine("=== sh2perf_p2.log ===");
+            sb.AppendLine(ExtractSmartLog(sh2P2Path, Sh2CrashRx, headLines: 20, tailLines: 60, contextBefore: 5, contextAfter: 20, maxChars: 24_000));
+        }
+
+        if (!string.IsNullOrEmpty(d3d9Path) && File.Exists(d3d9Path))
+        {
+            sb.AppendLine();
+            sb.AppendLine("=== StrongholdLegends_d3d9.log ===");
+            sb.AppendLine(ExtractSmartLog(d3d9Path, DxvkErrRx, headLines: 20, tailLines: 60, contextBefore: 2, contextAfter: 4, maxChars: 36_000));
+        }
+
+        if (!string.IsNullOrEmpty(freezePath) && File.Exists(freezePath))
+        {
+            var newFreeze = ReadFromOffsetSafe(freezePath, freezeStartOffset, 20_000);
+            if (!string.IsNullOrWhiteSpace(newFreeze))
+            {
+                sb.AppendLine();
+                sb.AppendLine("=== freeze_report.log (new entries) ===");
+                sb.AppendLine(newFreeze.TrimEnd());
+            }
+        }
+
+        var errTail = TelemetryService.ReadTailSafe(TelemetryService.ErrorLogPath, 10_000);
+        if (!string.IsNullOrWhiteSpace(errTail))
+        {
+            sb.AppendLine();
+            sb.AppendLine("=== launcher errors.log (tail) ===");
+            sb.AppendLine(errTail.TrimEnd());
+        }
+
+        return sb.ToString();
+    }
+
+    private static string ExtractSmartLog(
+        string path, Regex highlightRx,
+        int headLines, int tailLines, int contextBefore, int contextAfter, int maxChars)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            var lines = new List<string>();
+            string? line;
+            while ((line = sr.ReadLine()) != null)
+            {
+                lines.Add(line);
+                if (lines.Count > 25_000) { lines.RemoveAt(0); } // safeguard against gigantic logs
+            }
+
+            if (lines.Count == 0) return "[empty log]";
+
+            var keep = new SortedSet<int>();
+            for (int i = 0; i < Math.Min(headLines, lines.Count); i++) keep.Add(i);
+            for (int i = Math.Max(0, lines.Count - tailLines); i < lines.Count; i++) keep.Add(i);
+
+            for (int i = 0; i < lines.Count; i++)
+            {
+                if (highlightRx.IsMatch(lines[i]))
+                {
+                    int start = Math.Max(0, i - contextBefore);
+                    int end = Math.Min(lines.Count - 1, i + contextAfter);
+                    for (int k = start; k <= end; k++) keep.Add(k);
+                }
+            }
+
+            var sb = new StringBuilder();
+            int prev = -2;
+            foreach (var idx in keep)
+            {
+                if (idx > prev + 1 && prev >= 0) sb.AppendLine($"... ({idx - prev - 1} lines omitted) ...");
+                sb.AppendLine(lines[idx]);
+                prev = idx;
+                if (sb.Length > maxChars) { sb.AppendLine("...[truncated]"); break; }
+            }
+            return sb.ToString().TrimEnd();
+        }
+        catch (Exception ex)
+        {
+            return $"[read error: {ex.Message}]";
+        }
+    }
+
+    private static string ExtractFirstCrashLine(string? path)
+    {
+        if (string.IsNullOrEmpty(path) || !File.Exists(path)) return string.Empty;
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            string? line;
+            while ((line = sr.ReadLine()) != null)
+            {
+                if (Sh2CrashRx.IsMatch(line))
+                    return " " + line.Trim();
+            }
+        }
+        catch { }
+        return string.Empty;
+    }
+
+    private static string ExtractFaultModule(string eventText)
+    {
+        var m = Regex.Match(eventText, @"(?:Faulting module name|نام ماژول معیوب)\s*:\s*([^\r\n,]+)", RegexOptions.IgnoreCase);
+        return m.Success ? m.Groups[1].Value.Trim() : "unknown module";
+    }
+
+    private static bool FileContainsRegex(string path, Regex rx)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            string? line;
+            while ((line = sr.ReadLine()) != null)
+            {
+                if (rx.IsMatch(line)) return true;
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    private static string ReadFromOffsetSafe(string path, long startOffset, int maxChars)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (startOffset > 0 && startOffset < fs.Length) fs.Position = startOffset;
+            else if (fs.Length > maxChars * 2L) fs.Position = fs.Length - maxChars * 2L;
+            using var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            var text = sr.ReadToEnd();
+            return text.Length > maxChars ? text[^maxChars..] : text;
+        }
+        catch { return string.Empty; }
+    }
+
+    private static void SaveCrashSnapshot(string gameDir, string? sh2Path, string? d3d9Path, string? freezePath, string? sh2P2Path = null)
+    {
+        try
+        {
+            var stamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss");
+            var dir = Path.Combine(TelemetryService.CrashSnapshotsDir, $"crash_{stamp}");
+            Directory.CreateDirectory(dir);
+            foreach (var src in new[] { sh2Path, sh2P2Path, d3d9Path, freezePath })
+            {
+                if (!string.IsNullOrEmpty(src) && File.Exists(src))
+                {
+                    try
+                    {
+                        var dst = Path.Combine(dir, Path.GetFileName(src));
+                        using var inFs = new FileStream(src, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                        using var outFs = File.Create(dst);
+                        inFs.CopyTo(outFs);
+                    }
+                    catch { }
+                }
+            }
+
+            // Keep only the most recent snapshots
+            var dirs = Directory.GetDirectories(TelemetryService.CrashSnapshotsDir, "crash_*")
+                .OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase)
+                .Skip(MaxSnapshots);
+            foreach (var old in dirs)
+                try { Directory.Delete(old, true); } catch { }
+        }
+        catch { }
+    }
+
+    private sealed record WinCrashEvent(long RecordId, int EventId, DateTime TimeUtc, string Text);
+
+    private static (List<WinCrashEvent> Events, long MaxRecordId) QueryWindowsCrashEvents(DateTime sinceUtc, long afterRecordId)
+    {
+        var results = new List<WinCrashEvent>();
+        long maxRec = afterRecordId;
+        try
+        {
+            var msAgo = (long)Math.Clamp((DateTime.UtcNow - sinceUtc).TotalMilliseconds, 60_000, 14.0 * 86400 * 1000);
+            var queryStr = $"*[System[(EventID=1000 or EventID=1002) and (Provider[@Name='Application Error'] or Provider[@Name='Application Hang']) and TimeCreated[timediff(@SystemTime) <= {msAgo}]]]";
+            var query = new EventLogQuery("Application", PathType.LogName, queryStr) { ReverseDirection = true };
+            using var reader = new EventLogReader(query);
+            int checkedCount = 0;
+            EventRecord? rec;
+            while ((rec = reader.ReadEvent()) != null && checkedCount < 80)
+            {
+                checkedCount++;
+                using (rec)
+                {
+                    var recId = rec.RecordId ?? 0;
+                    if (afterRecordId > 0 && recId <= afterRecordId) break;
+                    if (recId > maxRec) maxRec = recId;
+
+                    string? desc = null;
+                    try { desc = rec.FormatDescription(); } catch { }
+                    if (string.IsNullOrWhiteSpace(desc))
+                        desc = string.Join(" | ", rec.Properties.Select(p => p.Value?.ToString() ?? ""));
+
+                    if (!desc.Contains("StrongholdLegends.exe", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    var timeUtc = rec.TimeCreated?.ToUniversalTime() ?? DateTime.UtcNow;
+                    if (timeUtc < sinceUtc) continue;
+
+                    results.Add(new WinCrashEvent(recId, rec.Id, timeUtc, $"[EventID={rec.Id} RecordId={recId} TimeUtc={timeUtc:O}]\n{desc}"));
+                    if (results.Count >= 5) break;
+                }
+            }
+        }
+        catch
+        {
+            // Event Log service may be disabled/restricted on some PCs — ignore silently
+        }
+        return (results, maxRec);
+    }
+
+    private static bool IsGameRunning()
+    {
+        try
+        {
+            var procs = Process.GetProcessesByName("StrongholdLegends");
+            var running = procs.Length > 0;
+            foreach (var p in procs) p.Dispose();
+            return running;
+        }
+        catch { return false; }
+    }
+
+    private static FileSnap TakeSnapshot(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return new FileSnap(false, DateTime.MinValue, 0, string.Empty);
+            var fi = new FileInfo(path);
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var hash = Convert.ToHexString(SHA256.HashData(fs))[..16].ToLowerInvariant();
+            return new FileSnap(true, fi.LastWriteTimeUtc, fi.Length, hash);
+        }
+        catch
+        {
+            return new FileSnap(false, DateTime.MinValue, 0, string.Empty);
+        }
+    }
+
+    private static long GetFileLengthSafe(string path)
+    {
+        try { return File.Exists(path) ? new FileInfo(path).Length : 0; } catch { return 0; }
+    }
+
+    private static void UpdateWatermarks(FileSnap sh2, FileSnap sh2P2, FileSnap d3d9, string freezePath, long freezeLen, long maxEventRecId)
+    {
+        var state = LoadState();
+        if (state.InitializedUtc == DateTime.MinValue) state.InitializedUtc = DateTime.UtcNow;
+        if (sh2.Exists) { state.LastSh2PerfWriteUtc = sh2.LastWriteUtc; state.LastSh2PerfHash = sh2.Hash; }
+        if (sh2P2.Exists) { state.LastSh2PerfP2WriteUtc = sh2P2.LastWriteUtc; state.LastSh2PerfP2Hash = sh2P2.Hash; }
+        if (d3d9.Exists) { state.LastD3d9WriteUtc = d3d9.LastWriteUtc; state.LastD3d9Hash = d3d9.Hash; }
+        if (freezeLen > 0 && File.Exists(freezePath))
+        {
+            state.LastFreezeLength = freezeLen;
+            state.LastFreezeWriteUtc = File.GetLastWriteTimeUtc(freezePath);
+        }
+        if (maxEventRecId > state.LastEventLogRecordId) state.LastEventLogRecordId = maxEventRecId;
+        SaveState(state);
+    }
+
+    private static WatchState LoadState()
+    {
+        lock (StateLock)
+        {
+            try
+            {
+                if (File.Exists(StatePath))
+                {
+                    var s = JsonSerializer.Deserialize<WatchState>(File.ReadAllText(StatePath));
+                    if (s != null) return s;
+                }
+            }
+            catch { }
+            return new WatchState();
+        }
+    }
+
+    private static void SaveState(WatchState state)
+    {
+        lock (StateLock)
+        {
+            try
+            {
+                Directory.CreateDirectory(TelemetryService.LogsDir);
+                var tmp = StatePath + ".tmp";
+                File.WriteAllText(tmp, JsonSerializer.Serialize(state), new UTF8Encoding(false));
+                File.Move(tmp, StatePath, overwrite: true);
+            }
+            catch { }
+        }
+    }
+}

@@ -25,7 +25,10 @@ public sealed class LocalSettingsStore
                 if (s != null) return s;
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            TelemetryService.Instance.LogLocalOnly("warning", "config", "settings_load_error", "Failed to load settings.json; using defaults", ex);
+        }
 
         return new LauncherSettings
         {
@@ -66,8 +69,9 @@ public sealed class SessionStore
                 return null;
             return s;
         }
-        catch
+        catch (Exception ex)
         {
+            TelemetryService.Instance.LogLocalOnly("warning", "auth", "session_load_error", "Failed to decrypt or deserialize session.dat", ex);
             return null;
         }
     }

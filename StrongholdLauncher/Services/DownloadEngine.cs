@@ -68,7 +68,11 @@ public sealed class DownloadEngine
             if (!File.Exists(p)) return null;
             return JsonSerializer.Deserialize<DownloadResumeState>(File.ReadAllText(p));
         }
-        catch { return null; }
+        catch (Exception ex)
+        {
+            TelemetryService.Instance.LogLocalOnly("warning", "download", "resume_state_corrupt", $"Failed to parse download-state.json in '{installDir}'", ex);
+            return null;
+        }
     }
 
     public async Task<List<ManifestFile>> VerifyAndGetMissingFilesAsync(

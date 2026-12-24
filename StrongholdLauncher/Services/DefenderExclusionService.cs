@@ -58,9 +58,10 @@ public static class DefenderExclusionService
                 try { proc.Kill(entireProcessTree: true); } catch { }
             }
         }
-        catch
+        catch (Exception ex)
         {
             // Best-effort: never block or fail the install because of AV configuration.
+            TelemetryService.Instance.LogLocalOnly("warning", "launcher", "defender_exclusion_error", "Add-MpPreference invocation failed", ex);
         }
     }
 

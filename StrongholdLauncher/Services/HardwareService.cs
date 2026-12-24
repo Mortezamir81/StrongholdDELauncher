@@ -64,22 +64,34 @@ public sealed class HardwareService
 
         if (!string.IsNullOrWhiteSpace(gameDir))
         {
-            var logPath = Path.Combine(gameDir, "sh2perf.log");
-            if (File.Exists(logPath))
-            {
-                sb.AppendLine("--- sh2perf.log (tail) ---");
-                try
-                {
-                    var lines = File.ReadAllLines(logPath);
-                    foreach (var line in lines.Skip(Math.Max(0, lines.Length - 80)))
-                        sb.AppendLine(line);
-                }
-                catch (Exception ex) { sb.AppendLine($"[log read error: {ex.Message}]"); }
-            }
+            AppendLogTail(sb, "sh2perf.log", Path.Combine(gameDir, "sh2perf.log"), 80);
+            AppendLogTail(sb, "StrongholdLegends_d3d9.log", Path.Combine(gameDir, "StrongholdLegends_d3d9.log"), 40);
         }
+        AppendLogTail(sb, "launcher errors.log", TelemetryService.ErrorLogPath, 40);
 
         var text = sb.ToString();
         return text.Length > 60000 ? text[^60000..] : text;
+    }
+
+    private static void AppendLogTail(StringBuilder sb, string label, string path, int linesCount)
+    {
+        if (!File.Exists(path)) return;
+        sb.AppendLine($"--- {label} (tail) ---");
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            var ring = new Queue<string>(linesCount + 1);
+            string? line;
+            while ((line = sr.ReadLine()) != null)
+            {
+                if (ring.Count >= linesCount) ring.Dequeue();
+                ring.Enqueue(line);
+            }
+            foreach (var l in ring)
+                sb.AppendLine(l);
+        }
+        catch (Exception ex) { sb.AppendLine($"[log read error: {ex.Message}]"); }
     }
 
     private static string ReadCpuName()
@@ -205,7 +217,7 @@ public sealed class HardwareService
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { TelemetryService.Instance.LogLocalOnly("warning", "launcher", "dxgi_enum_error", "DXGI GPU enumeration failed", ex); }
         finally
         {
             if (factory != IntPtr.Zero)
@@ -235,7 +247,7 @@ public sealed class HardwareService
                     map[desc.Trim()] = ver.Trim();
             }
         }
-        catch { }
+        catch (Exception ex) { TelemetryService.Instance.LogLocalOnly("warning", "launcher", "dxgi_enum_error", "DXGI GPU enumeration failed", ex); }
         return map;
     }
 }
