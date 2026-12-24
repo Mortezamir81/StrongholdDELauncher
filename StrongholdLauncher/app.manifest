@@ -4,8 +4,8 @@
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
     <security>
       <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">
-        <!-- Least privilege: runs as normal user; requests elevation only when explicitly needed. -->
-        <requestedExecutionLevel level="asInvoker" uiAccess="false" />
+        <!-- Always run elevated: needed for Windows Defender exclusions and protected install locations. -->
+        <requestedExecutionLevel level="requireAdministrator" uiAccess="false" />
       </requestedPrivileges>
     </security>
   </trustInfo>

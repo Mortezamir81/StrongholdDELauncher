@@ -312,7 +312,7 @@ public sealed class MainViewModel : ObservableObject
 
     // Commands
     public AsyncRelayCommand PrimaryActionCommand { get; }
-    public RelayCommand PlayWithoutUpdateCommand { get; }
+    public AsyncRelayCommand PlayWithoutUpdateCommand { get; }
     public RelayCommand PauseDownloadCommand { get; }
     public AsyncRelayCommand VerifyRepairCommand { get; }
     public AsyncRelayCommand RebuildCachesCommand { get; }
@@ -423,9 +423,14 @@ public sealed class MainViewModel : ObservableObject
         LoadGameConfigIntoUi();
         RefreshLocalGameState();
 
+        // Proactively exclude the already-installed game folder from Windows Defender at startup,
+        // so real-time protection never touches game files even without a new install/update.
+        if (Directory.Exists(Settings.GameInstallDir))
+            _ = DefenderExclusionService.TryAddExclusionsAsync(Settings.GameInstallDir);
+
         // Wire commands
         PrimaryActionCommand = new AsyncRelayCommand(OnPrimaryActionAsync);
-        PlayWithoutUpdateCommand = new RelayCommand(LaunchGame, () => !_isBusy && _isGameInstalled && !_hasMandatoryGameUpdate && !ShowMandatoryLauncherModal);
+        PlayWithoutUpdateCommand = new AsyncRelayCommand(LaunchGameAsync, () => !_isBusy && _isGameInstalled && !_hasMandatoryGameUpdate && !ShowMandatoryLauncherModal);
         PauseDownloadCommand = new RelayCommand(PauseDownload, () => _isBusy);
         VerifyRepairCommand = new AsyncRelayCommand(VerifyAndRepairAsync, () => !_isBusy);
         RebuildCachesCommand = new AsyncRelayCommand(RebuildCachesAsync, () => !_isBusy && _isGameInstalled);
@@ -1456,7 +1461,7 @@ public sealed class MainViewModel : ObservableObject
         if (ShowMandatoryLauncherModal) return;
         if (_isGameInstalled && !_hasGameUpdate && !_hasResumableDownload)
         {
-            LaunchGame();
+            await LaunchGameAsync();
             return;
         }
         if (!_isGameInstalled && !_hasResumableDownload)
@@ -1467,7 +1472,7 @@ public sealed class MainViewModel : ObservableObject
         await StartDownloadOrUpdateAsync(forceVerifyAll: false);
     }
 
-    private void LaunchGame()
+    private async Task LaunchGameAsync()
     {
         if (ShowMandatoryLauncherModal) return;
         if (_hasMandatoryGameUpdate)
@@ -1483,6 +1488,8 @@ public sealed class MainViewModel : ObservableObject
             ShowAvBlockedAlert(missing);
             return;
         }
+        // Ensure Defender exclusions are in place before the game exe runs (no-op if already done).
+        await DefenderExclusionService.TryAddExclusionsAsync(Settings.GameInstallDir);
         try
         {
             var effTier = _hwService.ResolveEffectiveTier(Settings.SelectedCpuTier, Hardware);
@@ -1567,6 +1574,12 @@ public sealed class MainViewModel : ObservableObject
             var manifest = _remoteManifest;
             var maxConc = Settings.MaxConcurrentDownloads;
             var bwLimit = Settings.BandwidthLimitBytesPerSec;
+
+            // Exclude the chosen install folder and the temporary staging download folder from
+            // Windows Defender so real-time scanning can't block or slow down game files.
+            // Best-effort and non-blocking; requires the launcher's admin elevation.
+            await DefenderExclusionService.TryAddExclusionsAsync(
+                installDir, Path.Combine(installDir, ".launcher_staging"));
 
             // Run completely off the WPF UI thread so Start/Pause NEVER freeze the window!
             var missing = await Task.Run(
