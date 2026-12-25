@@ -3,7 +3,7 @@
 این وب‌سایت کاملاً ایستا (HTML / CSS / JS) است و برای اجرا نیازی به Node.js یا بیلد ندارد.
 
 ## ۱. کپی کردن فایل‌ها روی سرور
-کل محتوای پوشه `website` (شامل پوشه `downloads` و فایل `StrongholdLegendsLauncher_Setup_v1.0.11.exe`) را روی سرور ویندوز کپی کنید؛ مثلاً:
+کل محتوای پوشه `website` (شامل پوشه `downloads` و فایل `StrongholdLegendsLauncher_Setup_v1.0.14.exe`) را روی سرور ویندوز کپی کنید؛ مثلاً:
 `C:\nginx\html\stronghold-web`
 
 (فایل‌های `nginx.conf.example`، `DEPLOY.md` و `.gitignore` را لازم نیست روی سرور عمومی بگذارید.)

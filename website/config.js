@@ -9,9 +9,9 @@ window.SITE_CONFIG = {
   // آدرس دانلود مستقیم فایل نصب‌کننده (Setup.exe)
   // اگر فایل را در پوشه downloads کنار همین سایت گذاشتید، همین مسیر نسبی کار می‌کند.
   // اگر روی سرور دیگری (مثل updater.alcatrack.ir) آپلود کردید، آدرس کامل https://... را بنویسید.
-  installerUrl: "/downloads/StrongholdLegendsLauncher_Setup_v1.0.11.exe",
-  installerFileName: "StrongholdLegendsLauncher_Setup_v1.0.11.exe",
-  installerVersion: "1.0.11",
+  installerUrl: "/downloads/StrongholdLegendsLauncher_Setup_v1.0.14.exe",
+  installerFileName: "StrongholdLegendsLauncher_Setup_v1.0.14.exe",
+  installerVersion: "1.0.14",
   installerSizeText: "حدود ۴۹ مگابایت",
 
   // اطلاعات کلی حجم بازی (برای نمایش در بخش دانلود و سوالات پرتکرار)
@@ -19,7 +19,7 @@ window.SITE_CONFIG = {
   gameDiskSpaceText: "۱۵ گیگابایت",
 
   // لینک اختیاری گروه/کانال پشتیبانی (اگر خالی باشد، نمایش داده نمی‌شود)
-  communityUrl: "",
+  communityUrl: "https://t.me/strongholdRemaster",
   communityLabel: "کانال تلگرام و اخبار",
 
   // بازنویسی متن‌های فنی سرور به زبان ساده و فارسی روان (تصاویر همچنان مستقیم از سرور لانچر لود می‌شوند)
