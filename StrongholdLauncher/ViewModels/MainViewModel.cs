@@ -550,6 +550,7 @@ public sealed partial class MainViewModel : ObservableObject
         };
         SeedDefaultAboutContent();
         InitializeGraphicsSubsystem();
+        InitializeAnnouncementsSubsystem(skipOnlineInit);
         LoadGameConfigIntoUi();
         RefreshLocalGameState();
 
@@ -1497,6 +1498,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             var updTask = _launcherUpdater.CheckAsync();
             var contentTask = _api.GetContentAsync(GameId);
+            var annTask = _api.GetAnnouncementsAsync(30);
             Task<(GameManifest, bool)>? manTask = null;
             try { manTask = _api.GetSignedManifestAsync(GameId); }
             catch (Exception ex)
@@ -1504,9 +1506,15 @@ public sealed partial class MainViewModel : ObservableObject
                 TelemetryService.Instance.ReportException(ex, "launcher", "manifest_init_error", "warning", "Failed to initiate manifest request", skipIfTransientOffline: true);
             }
 
-            await Task.WhenAll(updTask, contentTask);
+            await Task.WhenAll(updTask, contentTask, annTask);
             var upd = await updTask;
             var content = await contentTask;
+            var annItems = await annTask;
+            if (annItems != null)
+            {
+                _announcementsLoadedOnce = true;
+                ApplyAnnouncements(annItems);
+            }
 
             IsServerOnline = content != null || upd != null;
             if (upd is { HasUpdate: true })

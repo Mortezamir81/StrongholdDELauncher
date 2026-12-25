@@ -73,8 +73,46 @@
                         </Border>
                     </StackPanel>
 
-                    <!-- Far-right Window Controls (matching 10×10 vector icons) -->
+                    <!-- Far-right Window Controls + Announcements Bell (matching 10×10 vector icons) -->
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Stretch" WindowChrome.IsHitTestVisibleInChrome="True">
+                        <Button Style="{StaticResource ChromeBtn}" Width="54"
+                                Command="{Binding OpenAnnouncementsCommand}"
+                                ToolTip="{Binding AnnouncementsHeaderSubtitle}">
+                            <Grid Width="36" Height="28" UseLayoutRounding="True" SnapsToDevicePixels="True">
+                                <!-- Symmetric outline bell icon (Lucide geometry, zero distortion) -->
+                                <Path Width="17" Height="17" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                      Margin="4,1,0,0" Stretch="Uniform"
+                                      StrokeThickness="1.7" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                      Fill="Transparent"
+                                      Data="M 6,8 A 6,6 0 0 1 18,8 C 18,15 21,17 21,17 H 3 C 3,17 6,15 6,8 M 10.3,21 A 1.94,1.94 0 0 0 13.7,21">
+                                    <Path.Style>
+                                        <Style TargetType="Path">
+                                            <Setter Property="Stroke" Value="#94A3B8" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasUnreadAnnouncements}" Value="True">
+                                                    <Setter Property="Stroke" Value="#F3D98B" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Path.Style>
+                                </Path>
+                                <!-- Crisp pill badge anchored clear of the bell body (no crescent bite) -->
+                                <Border Background="#EF4444" CornerRadius="7.5" MinWidth="15" Height="15" Padding="3.5,0"
+                                        HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,1,1,0"
+                                        SnapsToDevicePixels="True" UseLayoutRounding="True"
+                                        Visibility="{Binding HasUnreadAnnouncements, Converter={StaticResource BoolToVis}}">
+                                    <Border.Effect>
+                                        <DropShadowEffect BlurRadius="6" ShadowDepth="0" Opacity="0.65" Color="#EF4444" />
+                                    </Border.Effect>
+                                    <TextBlock Text="{Binding UnreadBadgeText}" FontSize="9.5" FontWeight="Bold"
+                                               Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               FlowDirection="LeftToRight"
+                                               TextOptions.TextFormattingMode="Display"
+                                               TextOptions.TextRenderingMode="Grayscale" />
+                                </Border>
+                            </Grid>
+                        </Button>
+                        <Border Width="1" Background="#1C2638" Margin="0,11" />
                         <Button Style="{StaticResource ChromeBtn}" Click="OnMinClick" ToolTip="کوچک‌سازی">
                             <Path Width="10" Height="10"
                                   Data="M 0,5.5 L 10,5.5"
@@ -182,6 +220,67 @@
                                     <TextBlock Text="صفحه اصلی و اجرا" VerticalAlignment="Center" />
                                 </StackPanel>
                             </RadioButton>
+                            <Button Command="{Binding OpenAnnouncementsCommand}" Cursor="Hand"
+                                    Margin="0,2,0,4" HorizontalContentAlignment="Stretch" BorderThickness="1">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="Bd" Background="Transparent" BorderBrush="Transparent" BorderThickness="1"
+                                                CornerRadius="10" Padding="14,11">
+                                            <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Bd" Property="Background" Value="#141C2B" />
+                                                <Setter TargetName="Bd" Property="BorderBrush" Value="#25344E" />
+                                            </Trigger>
+                                            <DataTrigger Binding="{Binding HasUnreadAnnouncements}" Value="True">
+                                                <Setter TargetName="Bd" Property="Background" Value="#121D30" />
+                                                <Setter TargetName="Bd" Property="BorderBrush" Value="#2E4B78" />
+                                            </DataTrigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Button.Template>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Path Grid.Column="0" Width="15" Height="15" Margin="0,0,10,0" VerticalAlignment="Center"
+                                          Stretch="Uniform" StrokeThickness="1.75" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          Fill="Transparent"
+                                          Data="M 6,8 A 6,6 0 0 1 18,8 C 18,15 21,17 21,17 H 3 C 3,17 6,15 6,8 M 10.3,21 A 1.94,1.94 0 0 0 13.7,21">
+                                        <Path.Style>
+                                            <Style TargetType="Path">
+                                                <Setter Property="Stroke" Value="#94A3B8" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding HasUnreadAnnouncements}" Value="True">
+                                                        <Setter Property="Stroke" Value="#F3D98B" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Path.Style>
+                                    </Path>
+                                    <TextBlock Grid.Column="1" Text="اعلانات و اخبار" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="#CBD5E1" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding HasUnreadAnnouncements}" Value="True">
+                                                        <Setter Property="Foreground" Value="#F8FAFC" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <Border Grid.Column="2" Background="#EF4444" CornerRadius="9" MinWidth="20" Height="19" Padding="6,0"
+                                            VerticalAlignment="Center"
+                                            Visibility="{Binding HasUnreadAnnouncements, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{Binding UnreadBadgeText}" FontSize="10.5" FontWeight="Bold" Foreground="#FFFFFF"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center" FlowDirection="LeftToRight" />
+                                    </Border>
+                                </Grid>
+                            </Button>
                             <RadioButton Style="{StaticResource NavTab}" GroupName="nav" Tag="1" Checked="OnNavChecked">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="⇄" Margin="0,0,10,0" FontSize="15" FontWeight="Bold" />
@@ -2671,6 +2770,186 @@
                         </ScrollViewer>
 
                         <TextBlock Grid.Row="4" Text="{Binding ReplayStatusText}" FontSize="12" Foreground="#F3D98B" Margin="0,10,0,0" TextWrapping="Wrap" />
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- FLOATING NEW ANNOUNCEMENT CALLOUT (anchored right beneath Title Bar bell icon) -->
+            <!-- Note: parent Grid is RightToLeft, so HorizontalAlignment="Left" anchors to the visual RIGHT edge -->
+            <Grid Grid.Row="1" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="16,0,0,0"
+                  Visibility="{Binding ShowAnnouncementCallout, Converter={StaticResource BoolToVis}}">
+                <StackPanel Width="236" FlowDirection="LeftToRight">
+                    <!-- Upward caret seamlessly merged into card border, pointing straight at bell center (166px from visual right edge) -->
+                    <Path Data="M 0,8 L 7,0 L 14,8" Fill="#131E31" Stroke="#3B82F6" StrokeThickness="1"
+                          HorizontalAlignment="Right" Margin="0,0,143,-1.5" Panel.ZIndex="2" />
+                    <Border Background="#131E31" BorderBrush="#3B82F6" BorderThickness="1" CornerRadius="11"
+                            Padding="13,10" Cursor="Hand" FlowDirection="RightToLeft"
+                            MouseLeftButtonUp="OnAnnouncementCalloutClick">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.6" Color="#000000" />
+                        </Border.Effect>
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse Width="7" Height="7" Fill="#EF4444" Margin="0,0,7,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding AnnouncementCalloutHeading}" FontSize="12.5" FontWeight="Bold"
+                                               Foreground="#F3D98B" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <Button Grid.Column="1" Width="20" Height="20" Padding="0" Background="Transparent" BorderThickness="0"
+                                        Foreground="#94A3B8" FontSize="11" Cursor="Hand" ToolTip="بستن یادآور"
+                                        Click="OnDismissCalloutClick" Content="✕" />
+                            </Grid>
+                            <TextBlock Text="برای مشاهده کلیک کنید ←" FontSize="11" Foreground="#60A5FA" Margin="0,5,0,0" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+
+            <!-- ANNOUNCEMENTS & NEWS MODAL -->
+            <Grid Grid.Row="1" Background="#CC05080F"
+                  Visibility="{Binding IsAnnouncementsModalOpen, Converter={StaticResource BoolToVis}}"
+                  MouseLeftButtonDown="OnAnnouncementsBackdropClick">
+                <Border Width="680" MaxHeight="660" VerticalAlignment="Center" HorizontalAlignment="Center"
+                        Background="#111722" BorderBrush="#2D4263" BorderThickness="1.2" CornerRadius="16" Padding="24,20">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Modal Header -->
+                        <Grid Grid.Row="0" Margin="0,0,0,14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Width="42" Height="42" CornerRadius="11"
+                                    Background="#18243A" BorderBrush="#3B82F6" BorderThickness="1" Margin="0,0,12,0">
+                                <TextBlock Text="🔔" FontSize="19" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="اعلانات و اخبار" FontSize="17.5" FontWeight="Bold" Foreground="#F8FAFC" />
+                                    <Border Background="#EF4444" CornerRadius="9" MinWidth="22" Height="20" Padding="7,0" Margin="10,0,0,0" VerticalAlignment="Center"
+                                            Visibility="{Binding HasUnreadAnnouncements, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{Binding UnreadBadgeText}" FontSize="11" FontWeight="Bold" Foreground="#FFFFFF"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center" FlowDirection="LeftToRight" />
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock Text="{Binding AnnouncementsHeaderSubtitle}" FontSize="12" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Style="{StaticResource SecondaryButton}" Height="34" Padding="12,0" FontSize="11.5"
+                                        Content="خواندن همه" Margin="0,0,8,0"
+                                        Command="{Binding MarkAllAnnouncementsReadCommand}" />
+                                <Button Style="{StaticResource SecondaryButton}" Width="34" Height="34" Padding="0" FontSize="15"
+                                        Content="↻" ToolTip="بروزرسانی اعلانات" Margin="0,0,8,0"
+                                        Command="{Binding RefreshAnnouncementsCommand}" />
+                                <Button Style="{StaticResource SecondaryButton}" Width="34" Height="34" Padding="0" FontSize="13"
+                                        Content="✕" ToolTip="بستن"
+                                        Command="{Binding CloseAnnouncementsCommand}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Border Grid.Row="1" Height="1" Background="#1F2B40" Margin="0,0,0,12" />
+
+                        <!-- Scrollable Announcements List -->
+                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" MaxHeight="470" Padding="0,0,4,0">
+                            <StackPanel>
+                                <TextBlock Text="در حال دریافت آخرین اعلانات از سرور..." FontSize="12.5"
+                                           Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Center" Margin="0,28"
+                                           Visibility="{Binding IsAnnouncementsLoading, Converter={StaticResource BoolToVis}}" />
+
+                                <Border Background="#0C111B" BorderBrush="#1F2A3E" BorderThickness="1" CornerRadius="12" Padding="24"
+                                        Margin="0,12" Visibility="{Binding HasNoAnnouncements, Converter={StaticResource BoolToVis}}">
+                                    <StackPanel HorizontalAlignment="Center">
+                                        <TextBlock Text="📭" FontSize="28" HorizontalAlignment="Center" Margin="0,0,0,8" />
+                                        <TextBlock Text="فعلاً اعلان یا خبر جدیدی ثبت نشده است." FontSize="13" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                </Border>
+
+                                <ItemsControl ItemsSource="{Binding Announcements}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border CornerRadius="12" Padding="15,13" Margin="0,0,0,10" Cursor="Hand"
+                                                    MouseLeftButtonUp="OnAnnouncementCardClick">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="#0C121C" />
+                                                        <Setter Property="BorderBrush" Value="#202C42" />
+                                                        <Setter Property="BorderThickness" Value="1" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsUnread}" Value="True">
+                                                                <Setter Property="Background" Value="#101A2C" />
+                                                                <Setter Property="BorderBrush" Value="#3B82F6" />
+                                                                <Setter Property="BorderThickness" Value="3,1,1,1" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                                                                <Setter Property="BorderBrush" Value="#B48735" />
+                                                            </DataTrigger>
+                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                <Setter Property="Background" Value="#141F32" />
+                                                            </Trigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <StackPanel>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <Ellipse Width="8" Height="8" Fill="#38BDF8" Margin="0,0,7,0" VerticalAlignment="Center"
+                                                                     Visibility="{Binding IsUnread, Converter={StaticResource BoolToVis}}" />
+                                                            <Border Background="#2B210E" BorderBrush="#D4A54A" BorderThickness="1" CornerRadius="6"
+                                                                    Padding="7,1.5" Margin="0,0,7,0" VerticalAlignment="Center"
+                                                                    Visibility="{Binding IsPinned, Converter={StaticResource BoolToVis}}">
+                                                                <TextBlock Text="📌 پین" FontSize="10" FontWeight="SemiBold" Foreground="#F3D98B" />
+                                                            </Border>
+                                                            <Border Background="{Binding CategoryBg}" BorderBrush="{Binding CategoryBorder}" BorderThickness="1"
+                                                                    CornerRadius="6" Padding="7,1.5" Margin="0,0,8,0" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding CategoryLabel}" FontSize="10" FontWeight="SemiBold" Foreground="{Binding CategoryFg}" />
+                                                            </Border>
+                                                            <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="Bold" Foreground="#F8FAFC"
+                                                                       VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                        </WrapPanel>
+                                                        <TextBlock Grid.Column="1" Text="{Binding PublishedShamsi}" FontSize="11"
+                                                                   Foreground="{StaticResource TextDimBrush}" VerticalAlignment="Top" Margin="10,2,0,0" />
+                                                    </Grid>
+
+                                                    <TextBlock Text="{Binding Body}" FontSize="12.5" Foreground="#CBD5E1"
+                                                               TextWrapping="Wrap" LineHeight="21" Margin="0,9,0,0" />
+
+                                                    <TextBlock Text="● جدید — برای علامت زدن به‌عنوان خوانده‌شده کلیک کنید"
+                                                               FontSize="10.5" Foreground="#60A5FA" Margin="0,8,0,0"
+                                                               Visibility="{Binding IsUnread, Converter={StaticResource BoolToVis}}" />
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </ScrollViewer>
+
+                        <!-- Footer -->
+                        <Grid Grid.Row="3" Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="{Binding AnnouncementsStatusText}" FontSize="11.5"
+                                       Foreground="#F59E0B" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Height="36" Padding="20,0"
+                                    Content="بستن" Command="{Binding CloseAnnouncementsCommand}" />
+                        </Grid>
                     </Grid>
                 </Border>
             </Grid>

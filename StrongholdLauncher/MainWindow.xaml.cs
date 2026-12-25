@@ -138,6 +138,10 @@ public partial class MainWindow : Window
         _vm.IsInstallModalOpen = false;
         await Snap("home.png");
 
+        _vm.IsAnnouncementsModalOpen = true;
+        await Snap("announcements.png");
+        _vm.IsAnnouncementsModalOpen = false;
+
         var mediaDir = @"H:\Projects\AppUpdaterApi\AppUpdaterApi\GameRepo\strongholdlegends\media";
         if (Directory.Exists(mediaDir))
         {
@@ -324,7 +328,8 @@ public partial class MainWindow : Window
     {
         if (e.Key == Key.Escape)
         {
-            if (_vm.IsGameSettingsModalOpen) { _vm.IsGameSettingsModalOpen = false; e.Handled = true; }
+            if (_vm.IsAnnouncementsModalOpen) { _vm.IsAnnouncementsModalOpen = false; e.Handled = true; }
+            else if (_vm.IsGameSettingsModalOpen) { _vm.IsGameSettingsModalOpen = false; e.Handled = true; }
             else if (_vm.IsReleaseNotesModalOpen) { _vm.IsReleaseNotesModalOpen = false; e.Handled = true; }
             else if (_vm.IsLightboxOpen) { OnLightboxResetClick(sender, e); _vm.IsLightboxOpen = false; e.Handled = true; }
             else if (_vm.IsCompareFullscreen) { _vm.IsCompareFullscreen = false; e.Handled = true; }
@@ -431,5 +436,28 @@ public partial class MainWindow : Window
         if (!_lbPanning) return;
         _lbPanning = false;
         LightboxViewport.ReleaseMouseCapture();
+    }
+
+    private void OnAnnouncementCardClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: AnnouncementVm vm })
+            _vm.MarkAnnouncementReadCommand.Execute(vm);
+    }
+
+    private void OnAnnouncementsBackdropClick(object sender, MouseButtonEventArgs e)
+    {
+        if (ReferenceEquals(e.OriginalSource, sender))
+            _vm.IsAnnouncementsModalOpen = false;
+    }
+
+    private void OnAnnouncementCalloutClick(object sender, MouseButtonEventArgs e)
+    {
+        _vm.OpenAnnouncementsCommand.Execute(null);
+    }
+
+    private void OnDismissCalloutClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        _vm.DismissAnnouncementCalloutCommand.Execute(null);
     }
 }

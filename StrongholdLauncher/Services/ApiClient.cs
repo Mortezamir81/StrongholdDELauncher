@@ -218,6 +218,25 @@ public sealed class ApiClient : IDisposable
         }
     }
 
+    public async Task<List<AnnouncementItemDto>?> GetAnnouncementsAsync(int limit = 30, CancellationToken ct = default)
+    {
+        try
+        {
+            var res = await Http.GetFromJsonAsync<AnnouncementsResponseDto>(
+                $"{BaseUrl}/api/announcements?limit={Math.Clamp(limit, 1, 100)}", ct).ConfigureAwait(false);
+            return res?.Items ?? [];
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return null;
+        }
+        catch
+        {
+            // Keep announcement polling completely silent when offline or on older servers lacking /api/announcements.
+            return null;
+        }
+    }
+
     // --- Auth ---
     public async Task<(bool Ok, string? Error, StoredSession? Session)> LoginAsync(string username, string password, CancellationToken ct = default)
     {

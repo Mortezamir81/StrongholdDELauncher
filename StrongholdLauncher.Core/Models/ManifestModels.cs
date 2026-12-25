@@ -437,6 +437,50 @@ public sealed class LauncherSettings
     public string SelectedMonitorDevice { get; set; } = string.Empty;
     /// <summary>Target refresh rate in Hz. 0 = auto match the selected monitor's desktop refresh rate.</summary>
     public int SelectedRefreshRate { get; set; } = 0;
+
+    /// <summary>IDs of server announcements already read by this user (drives the unread badge).</summary>
+    public List<long> ReadAnnouncementIds { get; set; } = [];
+}
+
+// --- Announcements / News DTOs ---
+
+public sealed class AnnouncementItemDto
+{
+    [JsonPropertyName("id")]
+    public long Id { get; set; }
+
+    [JsonPropertyName("title")]
+    public string Title { get; set; } = string.Empty;
+
+    [JsonPropertyName("body")]
+    public string Body { get; set; } = string.Empty;
+
+    [JsonPropertyName("category")]
+    public string Category { get; set; } = "news";
+
+    [JsonPropertyName("isPinned")]
+    public bool IsPinned { get; set; }
+
+    [JsonPropertyName("isActive")]
+    public bool IsActive { get; set; } = true;
+
+    [JsonPropertyName("publishedUtc")]
+    public string PublishedUtc { get; set; } = string.Empty;
+
+    [JsonPropertyName("createdUtc")]
+    public string CreatedUtc { get; set; } = string.Empty;
+
+    [JsonPropertyName("updatedUtc")]
+    public string UpdatedUtc { get; set; } = string.Empty;
+}
+
+public sealed class AnnouncementsResponseDto
+{
+    [JsonPropertyName("items")]
+    public List<AnnouncementItemDto> Items { get; set; } = [];
+
+    [JsonPropertyName("serverUtc")]
+    public string ServerUtc { get; set; } = string.Empty;
 }
 
 public sealed class DownloadResumeState
