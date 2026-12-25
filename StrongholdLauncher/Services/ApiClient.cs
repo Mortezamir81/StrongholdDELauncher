@@ -237,6 +237,46 @@ public sealed class ApiClient : IDisposable
         }
     }
 
+    public sealed record PulseFetchResult(bool Ok, bool NotModified, string? ETag, ServerPulseDto? Pulse, bool EndpointMissing = false);
+
+    public async Task<PulseFetchResult> GetPulseAsync(string gameId, string? ifNoneMatch, CancellationToken ct = default)
+    {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(8));
+        try
+        {
+            using var req = new HttpRequestMessage(
+                HttpMethod.Get,
+                $"{BaseUrl}/api/pulse/{Uri.EscapeDataString(gameId)}?launcherProject=strongholdlauncher");
+            if (!string.IsNullOrWhiteSpace(ifNoneMatch))
+                req.Headers.TryAddWithoutValidation("If-None-Match", ifNoneMatch);
+
+            using var resp = await Http.SendAsync(req, timeoutCts.Token).ConfigureAwait(false);
+            if (resp.StatusCode == HttpStatusCode.NotModified)
+                return new PulseFetchResult(Ok: true, NotModified: true, ETag: ifNoneMatch, Pulse: null);
+
+            if (resp.StatusCode == HttpStatusCode.NotFound)
+                return new PulseFetchResult(Ok: false, NotModified: false, ETag: null, Pulse: null, EndpointMissing: true);
+
+            if (!resp.IsSuccessStatusCode)
+                return new PulseFetchResult(Ok: false, NotModified: false, ETag: null, Pulse: null);
+
+            var etag = resp.Headers.ETag?.Tag;
+            var dto = await resp.Content.ReadFromJsonAsync<ServerPulseDto>(cancellationToken: timeoutCts.Token).ConfigureAwait(false);
+            return dto != null
+                ? new PulseFetchResult(Ok: true, NotModified: false, ETag: etag, Pulse: dto)
+                : new PulseFetchResult(Ok: false, NotModified: false, ETag: null, Pulse: null);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return new PulseFetchResult(Ok: false, NotModified: false, ETag: null, Pulse: null);
+        }
+        catch
+        {
+            return new PulseFetchResult(Ok: false, NotModified: false, ETag: null, Pulse: null);
+        }
+    }
+
     // --- Auth ---
     public async Task<(bool Ok, string? Error, StoredSession? Session)> LoginAsync(string username, string password, CancellationToken ct = default)
     {

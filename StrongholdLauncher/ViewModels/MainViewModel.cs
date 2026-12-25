@@ -551,6 +551,7 @@ public sealed partial class MainViewModel : ObservableObject
         SeedDefaultAboutContent();
         InitializeGraphicsSubsystem();
         InitializeAnnouncementsSubsystem(skipOnlineInit);
+        InitializeLiveSyncSubsystem(skipOnlineInit);
         LoadGameConfigIntoUi();
         RefreshLocalGameState();
 
@@ -1499,6 +1500,7 @@ public sealed partial class MainViewModel : ObservableObject
             var updTask = _launcherUpdater.CheckAsync();
             var contentTask = _api.GetContentAsync(GameId);
             var annTask = _api.GetAnnouncementsAsync(30);
+            var pulseTask = _api.GetPulseAsync(GameId, null);
             Task<(GameManifest, bool)>? manTask = null;
             try { manTask = _api.GetSignedManifestAsync(GameId); }
             catch (Exception ex)
@@ -1506,10 +1508,11 @@ public sealed partial class MainViewModel : ObservableObject
                 TelemetryService.Instance.ReportException(ex, "launcher", "manifest_init_error", "warning", "Failed to initiate manifest request", skipIfTransientOffline: true);
             }
 
-            await Task.WhenAll(updTask, contentTask, annTask);
+            await Task.WhenAll(updTask, contentTask, annTask, pulseTask);
             var upd = await updTask;
             var content = await contentTask;
             var annItems = await annTask;
+            var initialPulse = await pulseTask;
             if (annItems != null)
             {
                 _announcementsLoadedOnce = true;
@@ -1517,29 +1520,7 @@ public sealed partial class MainViewModel : ObservableObject
             }
 
             IsServerOnline = content != null || upd != null;
-            if (upd is { HasUpdate: true })
-            {
-                if (!string.Equals(_launcherUpdateVersion, upd.LatestVersion, StringComparison.OrdinalIgnoreCase))
-                    _launcherBannerDismissed = false;
-                _pendingLauncherUpdate = upd;
-                LauncherUpdateVersion = $"v{upd.LatestVersion}";
-                LauncherUpdateError = "";
-                LauncherUpdateNotes.Clear();
-                foreach (var n in upd.ReleaseNotes) LauncherUpdateNotes.Add(n);
-                IsLauncherUpdateMandatory = upd.IsMandatory;
-                HasLauncherUpdate = true;
-                BannerText = upd.IsMandatory
-                    ? $"آپدیت اجباری لانچر (v{upd.LatestVersion}) الزامی است!"
-                    : $"نسخه جدید لانچر (v{upd.LatestVersion}) آماده است! (اختیاری)";
-                OnPropertyChanged(nameof(ShowOptionalLauncherBanner));
-                OnPropertyChanged(nameof(ShowMandatoryLauncherModal));
-            }
-            else
-            {
-                _pendingLauncherUpdate = null;
-                IsLauncherUpdateMandatory = false;
-                HasLauncherUpdate = false;
-            }
+            ApplyLauncherUpdateInfo(upd);
 
             if (content != null) ApplyContent(content);
 
@@ -1548,30 +1529,7 @@ public sealed partial class MainViewModel : ObservableObject
                 try
                 {
                     var (manifest, _) = await manTask;
-                    _remoteManifest = manifest;
-                    LatestVersionText = $"v{manifest.Version}";
-                    _hasGameUpdate = _isGameInstalled && manifest.Version != Settings.InstalledGameVersion;
-                    bool isForcedGame = false;
-                    if (_hasGameUpdate)
-                    {
-                        isForcedGame = manifest.IsMandatory;
-                        if (!isForcedGame && !string.IsNullOrWhiteSpace(manifest.MinSupportedVersion) &&
-                            Version.TryParse(manifest.MinSupportedVersion, out var minVer) &&
-                            Version.TryParse(Settings.InstalledGameVersion, out var curVer) && curVer < minVer)
-                        {
-                            isForcedGame = true;
-                        }
-                    }
-                    HasMandatoryGameUpdate = isForcedGame;
-                    GameUpdateNotice = !_hasGameUpdate
-                        ? ""
-                        : (isForcedGame
-                            ? $"آپدیت اجباری v{manifest.Version} — برای ادامه بازی باید این نسخه نصب شود."
-                            : $"آپدیت اختیاری v{manifest.Version} در دسترس است — می‌توانید آپدیت کنید یا مستقیم بازی را اجرا نمایید.");
-                    IsServerOnline = true;
-                    StatusMessage = _hasGameUpdate
-                        ? (isForcedGame ? $"آپدیت اجباری v{manifest.Version} لازم است!" : $"آپدیت اختیاری v{manifest.Version} در دسترس است.")
-                        : (_isGameInstalled ? "بازی آماده اجراست." : $"نسخه v{manifest.Version} آماده دانلود و نصب است.");
+                    ApplyGameManifest(manifest);
                 }
                 catch (Exception ex)
                 {
@@ -1588,6 +1546,7 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 StatusMessage = _isGameInstalled ? "حالت آفلاین — بازی آماده اجراست." : "سرور در دسترس نیست (حالت آفلاین).";
             }
+            if (IsServerOnline) ResetLivePulseBaseline(initialPulse);
         }
         catch (Exception ex)
         {
@@ -1596,6 +1555,63 @@ public sealed partial class MainViewModel : ObservableObject
             StatusMessage = _isGameInstalled ? "حالت آفلاین — بازی آماده اجراست." : CleanNetworkError(ex.Message);
         }
         UpdatePrimaryButtonLabel();
+    }
+
+    private void ApplyLauncherUpdateInfo(LauncherUpdateInfo? upd)
+    {
+        if (upd is { HasUpdate: true })
+        {
+            if (!string.Equals(_launcherUpdateVersion, $"v{upd.LatestVersion}", StringComparison.OrdinalIgnoreCase))
+                _launcherBannerDismissed = false;
+            _pendingLauncherUpdate = upd;
+            LauncherUpdateVersion = $"v{upd.LatestVersion}";
+            LauncherUpdateError = "";
+            LauncherUpdateNotes.Clear();
+            foreach (var n in upd.ReleaseNotes) LauncherUpdateNotes.Add(n);
+            IsLauncherUpdateMandatory = upd.IsMandatory;
+            HasLauncherUpdate = true;
+            BannerText = upd.IsMandatory
+                ? $"آپدیت اجباری لانچر (v{upd.LatestVersion}) الزامی است!"
+                : $"نسخه جدید لانچر (v{upd.LatestVersion}) آماده است! (اختیاری)";
+            OnPropertyChanged(nameof(ShowOptionalLauncherBanner));
+            OnPropertyChanged(nameof(ShowMandatoryLauncherModal));
+        }
+        else
+        {
+            _pendingLauncherUpdate = null;
+            IsLauncherUpdateMandatory = false;
+            HasLauncherUpdate = false;
+            OnPropertyChanged(nameof(ShowOptionalLauncherBanner));
+            OnPropertyChanged(nameof(ShowMandatoryLauncherModal));
+        }
+    }
+
+    private void ApplyGameManifest(GameManifest manifest)
+    {
+        _remoteManifest = manifest;
+        LatestVersionText = $"v{manifest.Version}";
+        _hasGameUpdate = _isGameInstalled && manifest.Version != Settings.InstalledGameVersion;
+        bool isForcedGame = false;
+        if (_hasGameUpdate)
+        {
+            isForcedGame = manifest.IsMandatory;
+            if (!isForcedGame && !string.IsNullOrWhiteSpace(manifest.MinSupportedVersion) &&
+                Version.TryParse(manifest.MinSupportedVersion, out var minVer) &&
+                Version.TryParse(Settings.InstalledGameVersion, out var curVer) && curVer < minVer)
+            {
+                isForcedGame = true;
+            }
+        }
+        HasMandatoryGameUpdate = isForcedGame;
+        GameUpdateNotice = !_hasGameUpdate
+            ? ""
+            : (isForcedGame
+                ? $"آپدیت اجباری v{manifest.Version} — برای ادامه بازی باید این نسخه نصب شود."
+                : $"آپدیت اختیاری v{manifest.Version} در دسترس است — می‌توانید آپدیت کنید یا مستقیم بازی را اجرا نمایید.");
+        IsServerOnline = true;
+        StatusMessage = _hasGameUpdate
+            ? (isForcedGame ? $"آپدیت اجباری v{manifest.Version} لازم است!" : $"آپدیت اختیاری v{manifest.Version} در دسترس است.")
+            : (_isGameInstalled ? "بازی آماده اجراست." : $"نسخه v{manifest.Version} آماده دانلود و نصب است.");
     }
 
     private void ApplyContent(GameContentDto c)

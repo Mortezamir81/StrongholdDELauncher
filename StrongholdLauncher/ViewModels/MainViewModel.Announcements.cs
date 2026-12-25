@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using System.Windows.Threading;
 using StrongholdLauncher.Core.Models;
 using StrongholdLauncher.Services;
 
@@ -58,7 +57,6 @@ public sealed class AnnouncementVm : ObservableObject
 
 public sealed partial class MainViewModel
 {
-    private DispatcherTimer? _announcementsTimer;
     private bool _isAnnouncementsModalOpen;
     private bool _isAnnouncementsLoading;
     private int _unreadAnnouncementsCount;
@@ -186,20 +184,7 @@ public sealed partial class MainViewModel
 
         Announcements.CollectionChanged += (_, _) => NotifyAnnouncementCalloutChanged();
 
-        if (!skipOnlineInit)
-        {
-            _announcementsTimer = new DispatcherTimer
-            {
-                Interval = TimeSpan.FromMinutes(5)
-            };
-            _announcementsTimer.Tick += async (_, _) =>
-            {
-                if (!IsAnnouncementsLoading)
-                    await RefreshAnnouncementsAsync();
-            };
-            _announcementsTimer.Start();
-        }
-        else
+        if (skipOnlineInit)
         {
             SeedPreviewAnnouncements();
         }

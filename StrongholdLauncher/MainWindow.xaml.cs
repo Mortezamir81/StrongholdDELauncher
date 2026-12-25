@@ -34,7 +34,10 @@ public partial class MainWindow : Window
         StateChanged += (_, _) =>
         {
             RootFrame.BorderThickness = WindowState == WindowState.Maximized ? new Thickness(0) : new Thickness(1);
+            _vm.OnWindowPresenceChanged(IsActive, WindowState == WindowState.Minimized);
         };
+        Activated += (_, _) => _vm.OnWindowPresenceChanged(true, WindowState == WindowState.Minimized);
+        Deactivated += (_, _) => _vm.OnWindowPresenceChanged(false, WindowState == WindowState.Minimized);
     }
 
     private const int WmGetMinMaxInfo = 0x0024;

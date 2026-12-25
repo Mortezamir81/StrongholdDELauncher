@@ -483,6 +483,45 @@ public sealed class AnnouncementsResponseDto
     public string ServerUtc { get; set; } = string.Empty;
 }
 
+public sealed class ServerPulseDto
+{
+    [JsonPropertyName("serverUtc")]
+    public string ServerUtc { get; set; } = string.Empty;
+
+    [JsonPropertyName("launcherVersion")]
+    public string LauncherVersion { get; set; } = string.Empty;
+
+    [JsonPropertyName("launcherMandatory")]
+    public bool LauncherMandatory { get; set; }
+
+    [JsonPropertyName("launcherStamp")]
+    public string LauncherStamp { get; set; } = string.Empty;
+
+    [JsonPropertyName("gameVersion")]
+    public string GameVersion { get; set; } = string.Empty;
+
+    [JsonPropertyName("gameManifestStamp")]
+    public string GameManifestStamp { get; set; } = string.Empty;
+
+    [JsonPropertyName("contentStamp")]
+    public string ContentStamp { get; set; } = string.Empty;
+
+    [JsonPropertyName("announcementsActive")]
+    public int AnnouncementsActive { get; set; }
+
+    [JsonPropertyName("announcementsMaxId")]
+    public long AnnouncementsMaxId { get; set; }
+
+    [JsonPropertyName("announcementsPinned")]
+    public int AnnouncementsPinned { get; set; }
+
+    [JsonPropertyName("announcementsUpdatedUtc")]
+    public string AnnouncementsUpdatedUtc { get; set; } = string.Empty;
+
+    [JsonPropertyName("announcementsStamp")]
+    public string AnnouncementsStamp { get; set; } = string.Empty;
+}
+
 public sealed class DownloadResumeState
 {
     public string TargetVersion { get; set; } = string.Empty;
