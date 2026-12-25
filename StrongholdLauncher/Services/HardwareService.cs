@@ -15,10 +15,21 @@ public sealed class HardwareService
 {
     public HardwareProfile Detect()
     {
+        var monitors = EnumerateMonitors();
+        var primaryMon = monitors.FirstOrDefault(m => m.IsPrimary) ?? monitors.FirstOrDefault();
+        var (monW, monH, monHz) = primaryMon != null
+            ? (primaryMon.Width, primaryMon.Height, primaryMon.RefreshHz)
+            : ReadPrimaryDisplayMode();
+        var physCores = ReadPhysicalCoreCount();
         var profile = new HardwareProfile
         {
             CpuName = ReadCpuName(),
+            PhysicalCores = physCores > 0 ? physCores : Math.Max(1, Environment.ProcessorCount / 2),
             LogicalCores = Environment.ProcessorCount,
+            PrimaryMonitorWidth = monW,
+            PrimaryMonitorHeight = monH,
+            PrimaryMonitorRefreshHz = monHz,
+            Monitors = monitors,
             SupportsSse2 = Sse2.IsSupported,
             SupportsAvx = Avx.IsSupported,
             SupportsAvx2 = Avx2.IsSupported,
@@ -55,7 +66,8 @@ public sealed class HardwareService
         sb.AppendLine($"Launcher Version: {launcherVersion}");
         sb.AppendLine($"Game Version: {gameVersion}");
         sb.AppendLine($"OS: {p.OsDescription}");
-        sb.AppendLine($"CPU: {p.CpuName} ({p.LogicalCores} threads)");
+        sb.AppendLine($"CPU: {p.CpuName} ({p.PhysicalCores} cores / {p.LogicalCores} threads)");
+        sb.AppendLine($"Display: {p.PrimaryMonitorWidth}x{p.PrimaryMonitorHeight} @ {p.PrimaryMonitorRefreshHz}Hz");
         sb.AppendLine($"SIMD: SSE2={p.SupportsSse2} AVX={p.SupportsAvx} AVX2={p.SupportsAvx2} AVX-512={p.SupportsAvx512} (Best={p.DetectedBestCpuTier})");
         sb.AppendLine($"RAM: {p.TotalRamBytes / (1024.0 * 1024.0 * 1024.0):0.0} GB");
         sb.AppendLine($"Vulkan: {p.VulkanAvailable} | VC++2010x86: {p.HasVc2010X86} | d3dx9_41: {p.HasD3dx9_41} | d3dx9_43: {p.HasD3dx9_43}");
@@ -135,6 +147,181 @@ public sealed class HardwareService
         return GlobalMemoryStatusEx(ref ms) ? (long)ms.ullTotalPhys : 0;
     }
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetLogicalProcessorInformation(IntPtr buffer, ref uint returnLength);
+
+    private static int ReadPhysicalCoreCount()
+    {
+        try
+        {
+            uint len = 0;
+            GetLogicalProcessorInformation(IntPtr.Zero, ref len);
+            if (len == 0 || len > 262144) return 0;
+            var buf = Marshal.AllocHGlobal((int)len);
+            try
+            {
+                if (!GetLogicalProcessorInformation(buf, ref len)) return 0;
+                // SYSTEM_LOGICAL_PROCESSOR_INFORMATION: 32 bytes on x64, 24 bytes on x86; Relationship is at offset sizeof(nuint)
+                int entrySize = IntPtr.Size == 8 ? 32 : 24;
+                int relOffset = IntPtr.Size;
+                int count = (int)(len / (uint)entrySize);
+                int cores = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    if (Marshal.ReadInt32(buf, i * entrySize + relOffset) == 0) // RelationProcessorCore
+                        cores++;
+                }
+                return cores;
+            }
+            finally { Marshal.FreeHGlobal(buf); }
+        }
+        catch { return 0; }
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+    private struct DEVMODE
+    {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string dmDeviceName;
+        public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+        public int dmFields;
+        public int dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;
+        public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string dmFormName;
+        public short dmLogPixels;
+        public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+        public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern bool EnumDisplaySettings(string? lpszDeviceName, int iModeNum, ref DEVMODE lpDevMode);
+
+    private static (int w, int h, int hz) ReadPrimaryDisplayMode()
+    {
+        try
+        {
+            var dm = new DEVMODE { dmSize = (short)Marshal.SizeOf<DEVMODE>() };
+            if (EnumDisplaySettings(null, -1 /* ENUM_CURRENT_SETTINGS */, ref dm) && dm.dmPelsWidth >= 640 && dm.dmPelsHeight >= 480)
+                return (dm.dmPelsWidth, dm.dmPelsHeight, dm.dmDisplayFrequency > 0 ? dm.dmDisplayFrequency : 60);
+        }
+        catch { }
+        return (1920, 1080, 60);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int left, top, right, bottom; }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct MONITORINFOEXW
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string szDevice;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DISPLAY_DEVICEW
+    {
+        public int cb;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string DeviceName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string DeviceString;
+        public uint StateFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string DeviceID;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string DeviceKey;
+    }
+
+    private delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdcMonitor, ref RECT lprcMonitor, IntPtr dwData);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MONITORINFOEXW lpmi);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool EnumDisplayDevicesW(string? lpDevice, uint iDevNum, ref DISPLAY_DEVICEW lpDisplayDevice, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool EnumDisplaySettingsW(string? lpszDeviceName, int iModeNum, ref DEVMODE lpDevMode);
+
+    public static List<DisplayMonitorInfo> EnumerateMonitors()
+    {
+        var list = new List<DisplayMonitorInfo>();
+        try
+        {
+            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hMon, IntPtr _, ref RECT _, IntPtr _) =>
+            {
+                var mi = new MONITORINFOEXW { cbSize = Marshal.SizeOf<MONITORINFOEXW>() };
+                if (!GetMonitorInfoW(hMon, ref mi)) return true;
+
+                var dm = new DEVMODE { dmSize = (short)Marshal.SizeOf<DEVMODE>() };
+                int w = Math.Max(640, mi.rcMonitor.right - mi.rcMonitor.left);
+                int h = Math.Max(480, mi.rcMonitor.bottom - mi.rcMonitor.top);
+                int hz = 60;
+                if (EnumDisplaySettingsW(mi.szDevice, -1 /* ENUM_CURRENT_SETTINGS */, ref dm) && dm.dmPelsWidth >= 640 && dm.dmPelsHeight >= 480)
+                {
+                    w = dm.dmPelsWidth;
+                    h = dm.dmPelsHeight;
+                    if (dm.dmDisplayFrequency > 0) hz = dm.dmDisplayFrequency;
+                }
+
+                var rates = new HashSet<int> { hz };
+                var mode = new DEVMODE { dmSize = (short)Marshal.SizeOf<DEVMODE>() };
+                for (int i = 0; EnumDisplaySettingsW(mi.szDevice, i, ref mode); i++)
+                {
+                    if (mode.dmPelsWidth == w && mode.dmPelsHeight == h && mode.dmDisplayFrequency >= 30 && mode.dmDisplayFrequency <= 500)
+                        rates.Add(mode.dmDisplayFrequency);
+                }
+
+                var friendly = string.Empty;
+                try
+                {
+                    var dd = new DISPLAY_DEVICEW { cb = Marshal.SizeOf<DISPLAY_DEVICEW>() };
+                    if (EnumDisplayDevicesW(mi.szDevice, 0, ref dd, 0) && !string.IsNullOrWhiteSpace(dd.DeviceString))
+                    {
+                        var ds = dd.DeviceString.Trim();
+                        if (!ds.Equals("Generic PnP Monitor", StringComparison.OrdinalIgnoreCase) &&
+                            !ds.Equals("Generic Non-PnP Monitor", StringComparison.OrdinalIgnoreCase))
+                            friendly = ds;
+                    }
+                }
+                catch { }
+
+                list.Add(new DisplayMonitorInfo
+                {
+                    DeviceName = mi.szDevice,
+                    FriendlyName = friendly,
+                    IsPrimary = (mi.dwFlags & 1) != 0,
+                    Width = w,
+                    Height = h,
+                    RefreshHz = hz,
+                    BoundsX = mi.rcMonitor.left,
+                    BoundsY = mi.rcMonitor.top,
+                    SupportedRefreshRates = rates.OrderByDescending(r => r).ToList()
+                });
+                return true;
+            }, IntPtr.Zero);
+        }
+        catch { }
+
+        // Keep primary first, then left-to-right by desktop coordinate
+        var ordered = list
+            .OrderByDescending(m => m.IsPrimary)
+            .ThenBy(m => m.BoundsX)
+            .ThenBy(m => m.BoundsY)
+            .ToList();
+        for (int i = 0; i < ordered.Count; i++) ordered[i].Index = i + 1;
+        return ordered;
+    }
+
     [DllImport("dxgi.dll", ExactSpelling = true)]
     private static extern int CreateDXGIFactory1(ref Guid riid, out IntPtr ppFactory);
 
@@ -204,6 +391,7 @@ public sealed class HardwareService
                             VendorId = desc.VendorId,
                             DeviceId = desc.DeviceId,
                             DedicatedVramBytes = (long)desc.DedicatedVideoMemory,
+                            SharedSystemMemoryBytes = (long)desc.SharedSystemMemory,
                             DriverVersion = drv,
                             IsPrimary = list.Count == 0
                         });

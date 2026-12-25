@@ -193,7 +193,7 @@ public sealed class GameConfigService
         }
     }
 
-    private static string? GetIniValue(string content, string section, string key)
+    internal static string? GetIniValue(string content, string section, string key)
     {
         string cur = "";
         foreach (var raw in content.Split('\n'))
@@ -211,7 +211,7 @@ public sealed class GameConfigService
         return null;
     }
 
-    private static string SetIniValue(string content, string section, string key, string value)
+    internal static string SetIniValue(string content, string section, string key, string value)
     {
         var eol = content.Contains("\r\n") ? "\r\n" : "\n";
         var lines = content.Length == 0 ? new List<string>() : content.Replace("\r\n", "\n").Split('\n').ToList();

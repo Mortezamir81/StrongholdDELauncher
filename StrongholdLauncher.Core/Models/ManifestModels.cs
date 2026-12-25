@@ -112,6 +112,108 @@ public sealed class GameContentDto
     /// <summary>Optional live relay configuration pushed dynamically to all launchers without requiring a game update.</summary>
     [JsonPropertyName("multiplayer")]
     public MultiplayerConfigDto? Multiplayer { get; set; }
+
+    /// <summary>Optional remote GPU/preset classification rules so tiers can be tuned without updating the launcher.</summary>
+    [JsonPropertyName("graphicsRules")]
+    public GraphicsRulesDto? GraphicsRules { get; set; }
+}
+
+public sealed class GraphicsRulesDto
+{
+    [JsonPropertyName("gpuOverrides")]
+    public List<GpuRuleEntry> GpuOverrides { get; set; } = [];
+
+    [JsonPropertyName("ultraMinScore")]
+    public int UltraMinScore { get; set; } = 85;
+
+    [JsonPropertyName("highMinScore")]
+    public int HighMinScore { get; set; } = 56;
+
+    [JsonPropertyName("mediumMinScore")]
+    public int MediumMinScore { get; set; } = 42;
+
+    [JsonPropertyName("lowMinScore")]
+    public int LowMinScore { get; set; } = 20;
+}
+
+public sealed class GpuRuleEntry
+{
+    [JsonPropertyName("nameContains")]
+    public string? NameContains { get; set; }
+
+    [JsonPropertyName("vendorId")]
+    public uint? VendorId { get; set; }
+
+    [JsonPropertyName("deviceId")]
+    public uint? DeviceId { get; set; }
+
+    /// <summary>One of: Ultra, High, Medium, Low, Potato.</summary>
+    [JsonPropertyName("preset")]
+    public string Preset { get; set; } = "High";
+}
+
+public enum GraphicsPresetId
+{
+    Auto = 0,
+    Ultra = 1,
+    High = 2,
+    Medium = 3,
+    Low = 4,
+    Potato = 5,
+    Custom = 6
+}
+
+public sealed class GraphicsProfileSettings
+{
+    // Anti-aliasing & resolution scaling
+    public int MultiSamples { get; set; } = 2;              // 0=Off, 1=2x, 2=4x, 3=8x
+    public bool ForceSampleRateShading { get; set; } = false;
+    public bool SsaaEnabled { get; set; } = false;
+    public float SsaaTrees { get; set; } = 0.50f;
+    public float SsaaTerrain { get; set; } = 0.50f;
+    public float SsaaObjects { get; set; } = 0.50f;
+    public float SsaaWater { get; set; } = 0.00f;
+    public float SsaaFfp { get; set; } = 0.00f;
+
+    // Shadows & GTAO
+    public int SsMode { get; set; } = 1;                    // 0=Off, 1=Balanced, 2=Dramatic, 3=SunOnly, 4=Debug
+    public bool SsV2 { get; set; } = true;
+    public int ShadowResolution { get; set; } = 2048;       // 512, 1024, 2048, 4096
+    public int ShadowMode { get; set; } = 2;                // 1=All, 2=OnScreen+Buildings, 3=Buildings+FootShadows
+    public bool RtShadows { get; set; } = true;
+
+    // Shaders & material overhauls
+    public bool LightP1 { get; set; } = true;
+    public bool LightV2 { get; set; } = true;
+    public bool PostP2 { get; set; } = true;
+    public int BloomMode { get; set; } = 3;                 // 0..3
+    public bool TreeV2 { get; set; } = true;
+    public bool TreeP3 { get; set; } = true;
+    public bool TreeV3 { get; set; } = true;
+    public bool TreeNatural { get; set; } = true;
+    public bool WaterP4 { get; set; } = true;
+    public bool WaterV2 { get; set; } = true;
+    public bool CliffP5 { get; set; } = true;
+    public bool TerrainV2 { get; set; } = true;
+    public bool BldgNormalsV2 { get; set; } = true;
+    public int NormalMode { get; set; } = 2;                // 0..2
+    public bool ReliefP6 { get; set; } = true;
+    public bool PomV2 { get; set; } = true;
+    public bool CastleWeather { get; set; } = true;
+    public int HighLodMode { get; set; } = 1;               // 0=Orig, 1=Smart 2.7x, 2=Always Full
+    public float LodBias { get; set; } = -1.00f;            // -2.0..0.0
+
+    // Optional Next-Gen Atmosphere
+    public bool NextGenEnabled { get; set; } = false;
+    public int NextGenPreset { get; set; } = 1;             // 0..4
+
+    // CPU & memory scaling
+    public int UiCacheKeepMb { get; set; } = 1024;          // 128..1536
+    public int AnimRate { get; set; } = 4;                  // 1..8 (adaptive)
+    public int SkinningThreads { get; set; } = 0;           // 0=auto
+    public int MaxAvailableMemoryMb { get; set; } = 4096;   // dxvk.conf
+
+    public GraphicsProfileSettings Clone() => (GraphicsProfileSettings)MemberwiseClone();
 }
 
 public sealed class MultiplayerConfigDto
@@ -223,19 +325,73 @@ public sealed class GpuInfo
     public string Name { get; set; } = "نامشخص";
     public string Vendor { get; set; } = string.Empty;
     public long DedicatedVramBytes { get; set; }
+    public long SharedSystemMemoryBytes { get; set; }
     public string DriverVersion { get; set; } = string.Empty;
     public uint VendorId { get; set; }
     public uint DeviceId { get; set; }
     public bool IsPrimary { get; set; }
+    public bool IsIntegrated
+    {
+        get
+        {
+            var n = Name ?? "";
+            if (DedicatedVramBytes > 0 && DedicatedVramBytes < 512L * 1024 * 1024) return true;
+            if (VendorId == 0x8086 &&
+                (n.Contains("UHD", StringComparison.OrdinalIgnoreCase) ||
+                 n.Contains("HD Graphics", StringComparison.OrdinalIgnoreCase) ||
+                 n.Contains("Iris", StringComparison.OrdinalIgnoreCase)) &&
+                !n.Contains("Arc", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (VendorId == 0x1002 &&
+                DedicatedVramBytes <= 1024L * 1024 * 1024 &&
+                SharedSystemMemoryBytes >= 2L * 1024 * 1024 * 1024 &&
+                !n.Contains("RX ", StringComparison.OrdinalIgnoreCase))
+                return true;
+            return false;
+        }
+    }
     public string VramDisplay => DedicatedVramBytes > 0
         ? $"{DedicatedVramBytes / (1024.0 * 1024.0 * 1024.0):0.0} GB"
         : "نامشخص";
 }
 
+public sealed class DisplayMonitorInfo
+{
+    public int Index { get; set; } = 1;
+    public string DeviceName { get; set; } = string.Empty; // e.g. \\.\DISPLAY1
+    public string FriendlyName { get; set; } = string.Empty;
+    public bool IsPrimary { get; set; }
+    public int Width { get; set; } = 1920;
+    public int Height { get; set; } = 1080;
+    public int RefreshHz { get; set; } = 60;
+    public int BoundsX { get; set; }
+    public int BoundsY { get; set; }
+    public List<int> SupportedRefreshRates { get; set; } = [];
+
+    public string DisplayLabel
+    {
+        get
+        {
+            var prim = IsPrimary ? " (اصلی)" : "";
+            var fname = !string.IsNullOrWhiteSpace(FriendlyName) ? $" · {FriendlyName}" : "";
+            return $"مانیتور {Index}{prim}{fname} — \u200E{Width}\u200E×\u200E{Height}\u200E @ \u200E{RefreshHz}Hz\u200E";
+        }
+    }
+
+    public override string ToString() => DisplayLabel;
+}
+
 public sealed class HardwareProfile
 {
     public string CpuName { get; set; } = "نامشخص";
+    public int PhysicalCores { get; set; }
     public int LogicalCores { get; set; }
+    public int PrimaryMonitorWidth { get; set; } = 1920;
+    public int PrimaryMonitorHeight { get; set; } = 1080;
+    public int PrimaryMonitorRefreshHz { get; set; } = 60;
+    public List<DisplayMonitorInfo> Monitors { get; set; } = [];
+    public bool IsSimulated { get; set; }
+    public string? SimulatedLabel { get; set; }
     public bool SupportsSse2 { get; set; }
     public bool SupportsAvx { get; set; }
     public bool SupportsAvx2 { get; set; }
@@ -269,6 +425,18 @@ public sealed class LauncherSettings
     public MultiplayerConfigDto? CachedRemoteRelay { get; set; }
     /// <summary>When true, local host matches are automatically recorded into &lt;gameDir&gt;\Replays\ for testing.</summary>
     public bool RecordLocalForTest { get; set; } = false;
+
+    /// <summary>Selected graphics preset (Auto detects based on hardware; user choice is never overwritten).</summary>
+    public GraphicsPresetId SelectedGraphicsPreset { get; set; } = GraphicsPresetId.Auto;
+    public bool GraphicsUserModified { get; set; } = false;
+    public bool GraphicsAutoAppliedOnce { get; set; } = false;
+    public GraphicsProfileSettings? CustomGraphicsProfile { get; set; }
+    public GraphicsRulesDto? CachedGraphicsRules { get; set; }
+
+    /// <summary>Display monitor device name (e.g. \\.\DISPLAY1). Empty = Windows primary monitor.</summary>
+    public string SelectedMonitorDevice { get; set; } = string.Empty;
+    /// <summary>Target refresh rate in Hz. 0 = auto match the selected monitor's desktop refresh rate.</summary>
+    public int SelectedRefreshRate { get; set; } = 0;
 }
 
 public sealed class DownloadResumeState

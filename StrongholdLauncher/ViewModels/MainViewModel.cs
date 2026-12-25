@@ -182,7 +182,7 @@ public sealed class ServerReplayVm : ObservableObject
     }
 }
 
-public sealed class MainViewModel : ObservableObject
+public sealed partial class MainViewModel : ObservableObject
 {
     private const string GameId = "strongholdlegends";
     private const string DefaultHeroPackUri = "pack://application:,,,/Resources/hero_bg.jpg";
@@ -501,7 +501,7 @@ public sealed class MainViewModel : ObservableObject
             getUsername: () => _session?.Username,
             getGameVersion: () => string.IsNullOrWhiteSpace(Settings.InstalledGameVersion) ? (_isGameInstalled ? "installed_unknown" : "not_installed") : Settings.InstalledGameVersion,
             getSystemInfo: () => _hwService.BuildDiagnosticReport(Hardware, string.Empty, Settings.InstalledGameVersion, LauncherUpdater.CurrentVersion));
-        var primaryGpu = Hardware.Gpus.FirstOrDefault();
+        var primaryGpu = GraphicsPresetService.SelectBestGpu(Hardware);
         PrimaryGpuName = primaryGpu?.Name ?? "نامشخص";
         PrimaryGpuVram = primaryGpu != null ? $"{primaryGpu.VramDisplay} VRAM" : "نامشخص";
         CpuDisplay = Hardware.CpuName;
@@ -549,6 +549,7 @@ public sealed class MainViewModel : ObservableObject
             OnPropertyChanged(nameof(TicketsCountText));
         };
         SeedDefaultAboutContent();
+        InitializeGraphicsSubsystem();
         LoadGameConfigIntoUi();
         RefreshLocalGameState();
 
@@ -1630,6 +1631,8 @@ public sealed class MainViewModel : ObservableObject
             _settingsStore.Save(Settings);
             SyncRemoteRelayIfAuto();
         }
+        if (c.GraphicsRules != null)
+            ApplyRemoteGraphicsRules(c.GraphicsRules);
     }
 
     private void SyncRemoteRelayIfAuto()
@@ -1700,6 +1703,7 @@ public sealed class MainViewModel : ObservableObject
         {
             var effTier = _hwService.ResolveEffectiveTier(Settings.SelectedCpuTier, Hardware);
             GameConfigService.ApplyCpuVariantIfPresent(Settings.GameInstallDir, effTier);
+            SyncDisplayConfigIfInstalled(syncResolution: false);
             SyncRemoteRelayIfAuto();
             SyncReplayRuntimeConfig();
             var launchUtc = DateTime.UtcNow;
@@ -1710,7 +1714,13 @@ public sealed class MainViewModel : ObservableObject
                 UseShellExecute = true
             });
             if (proc != null)
+            {
+                if (IsDevMode && IsDevSimActive && _activeDevAffinityMask != 0)
+                {
+                    try { proc.ProcessorAffinity = (IntPtr)_activeDevAffinityMask; } catch { }
+                }
                 _gameCrashMonitor.MonitorGameProcess(proc, Settings.GameInstallDir, Settings.InstalledGameVersion, launchUtc);
+            }
             StatusMessage = "بازی اجرا شد. از بازی لذت ببرید!";
             return true;
         }
@@ -1845,6 +1855,7 @@ public sealed class MainViewModel : ObservableObject
             // Immediately activate the CPU-optimal sh2perf.asi variant (SSE2 / AVX2 / AVX-512) after install/update
             var effTierAfter = _hwService.ResolveEffectiveTier(Settings.SelectedCpuTier, Hardware);
             GameConfigService.ApplyCpuVariantIfPresent(installDir, effTierAfter);
+            AutoApplyGraphicsIfFirstTime();
 
             var needsUiCacheAfter = !File.Exists(Path.Combine(installDir, "uicache", "fastindex.dat"));
             if (manifest.RequiresCacheRebuild || needsUiCacheAfter)
@@ -2252,6 +2263,8 @@ public sealed class MainViewModel : ObservableObject
     private void OpenGameSettingsModal()
     {
         LoadGameConfigIntoUi();
+        InitDisplayOptionsFromSettings();
+        RefreshGraphicsUiFromSettings();
         SettingCpuTierIndex = (int)Settings.SelectedCpuTier;
         IsGameSettingsModalOpen = true;
     }
@@ -2260,6 +2273,9 @@ public sealed class MainViewModel : ObservableObject
     {
         Settings.SelectedCpuTier = (CpuTier)Math.Clamp(SettingCpuTierIndex, 0, 3);
         Settings.UseCustomRelayOverride = SettingUseCustomRelayOverride;
+        SaveDisplaySettingsFromModal();
+        RefreshHardwareRecommendation();
+        SaveGraphicsSettingsFromModal();
         _settingsStore.Save(Settings);
 
         var effTier = _hwService.ResolveEffectiveTier(Settings.SelectedCpuTier, Hardware);

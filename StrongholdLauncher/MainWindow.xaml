@@ -217,9 +217,24 @@
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
-                    <!-- Optional Launcher Self-Update Banner -->
-                    <Border Grid.Row="0" Margin="26,18,26,0" Padding="16,11" CornerRadius="11" Background="#12213A" BorderBrush="#3B82F6" BorderThickness="1"
-                            Visibility="{Binding ShowOptionalLauncherBanner, Converter={StaticResource BoolToVis}}">
+                    <StackPanel Grid.Row="0">
+                        <!-- Dev Simulation Active Banner (DEBUG only, visible when temporary preset simulation is active) -->
+                        <Border Margin="26,18,26,0" Padding="14,10" CornerRadius="10" Background="#2B1F0A" BorderBrush="#D97706" BorderThickness="1"
+                                Visibility="{Binding IsDevSimActive, Converter={StaticResource BoolToVis}}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="12" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="{Binding DevSimBannerText}" FontSize="12" FontWeight="SemiBold" Foreground="#FDE68A" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                <Button Grid.Column="2" Content="بازگشت به تنظیمات واقعی" Style="{StaticResource SecondaryButton}" Height="32" Padding="14,0" FontSize="11.5" Command="{Binding RestoreDevSimulationCommand}" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Optional Launcher Self-Update Banner -->
+                        <Border Margin="26,18,26,0" Padding="16,11" CornerRadius="11" Background="#12213A" BorderBrush="#3B82F6" BorderThickness="1"
+                                Visibility="{Binding ShowOptionalLauncherBanner, Converter={StaticResource BoolToVis}}">
                         <StackPanel>
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -258,6 +273,7 @@
                             </StackPanel>
                         </StackPanel>
                     </Border>
+                    </StackPanel>
 
                     <TabControl x:Name="MainTabs" Grid.Row="1" SelectedIndex="{Binding SelectedTabIndex}" Background="Transparent" BorderThickness="0" Padding="0">
                         <TabControl.ItemContainerStyle>
@@ -271,7 +287,7 @@
                             <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="26,20,26,26">
                                 <StackPanel>
                                     <!-- Cinematic Hero Banner (ImageBrush + CornerRadius = pixel-exact rounded corners, zero square bleed!) -->
-                                    <Grid Height="325" Margin="0,0,0,20" SnapsToDevicePixels="True" UseLayoutRounding="True">
+                                    <Grid Height="260" Margin="0,0,0,14" SnapsToDevicePixels="True" UseLayoutRounding="True">
                                         <!-- Soft outer shadow kept on sibling so text stays razor-sharp -->
                                         <Border CornerRadius="16" Background="#0A0E16">
                                             <Border.Effect>
@@ -379,6 +395,7 @@
                                                     <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="22" />
                                                     <ColumnDefinition Width="*" />
                                                 </Grid.ColumnDefinitions>
@@ -410,6 +427,20 @@
                                                     </Viewbox>
                                                 </Button>
                                                 <Button Grid.Column="7" Style="{StaticResource SecondaryButton}" Height="44" Width="44" Padding="0"
+                                                        Margin="0,0,10,0"
+                                                        ToolTip="باز کردن پوشه بازی"
+                                                        Visibility="{Binding IsGameInstalled, Converter={StaticResource BoolToVis}}"
+                                                        Command="{Binding OpenGameFolderCommand}">
+                                                    <Viewbox Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                        <Grid Width="24" Height="24">
+                                                            <Path Data="M3,6.5 A2,2 0 0 1 5,4.5 L9.5,4.5 L11.5,7 L19,7 A2,2 0 0 1 21,9 L21,17.5 A2,2 0 0 1 19,19.5 L5,19.5 A2,2 0 0 1 3,17.5 Z"
+                                                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                                  StrokeThickness="1.9"
+                                                                  StrokeLineJoin="Round" />
+                                                        </Grid>
+                                                    </Viewbox>
+                                                </Button>
+                                                <Button Grid.Column="8" Style="{StaticResource SecondaryButton}" Height="44" Width="44" Padding="0"
                                                         ToolTip="بروزرسانی وضعیت از سرور" Command="{Binding RefreshCommand}">
                                                     <Viewbox Width="17" Height="17" HorizontalAlignment="Center" VerticalAlignment="Center">
                                                         <Grid Width="24" Height="24">
@@ -423,7 +454,7 @@
                                                     </Viewbox>
                                                 </Button>
 
-                                                <Border Grid.Column="9" Background="#0D1422" BorderBrush="#1F2D45" BorderThickness="1" CornerRadius="10"
+                                                <Border Grid.Column="10" Background="#0D1422" BorderBrush="#1F2D45" BorderThickness="1" CornerRadius="10"
                                                         Padding="14,8" HorizontalAlignment="Left" VerticalAlignment="Center" MaxWidth="420">
                                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                         <Ellipse Width="8" Height="8" Margin="0,0,9,0" VerticalAlignment="Center">
@@ -486,6 +517,163 @@
                                                     </StackPanel>
                                                 </Grid>
                                             </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- Quick Graphics Segmented Selector (visibly distinct recessed control — never competes with Play CTA!) -->
+                                    <Border Background="#090E17" BorderBrush="#1A2538" BorderThickness="1" CornerRadius="12" Padding="18,13" Margin="0,0,0,14"
+                                            Visibility="{Binding IsGameInstalled, Converter={StaticResource BoolToVis}}">
+                                        <Border.Resources>
+                                            <Style x:Key="GfxSegItem" TargetType="RadioButton">
+                                                <Setter Property="Height" Value="42" />
+                                                <Setter Property="Foreground" Value="#94A3B8" />
+                                                <Setter Property="Background" Value="Transparent" />
+                                                <Setter Property="BorderBrush" Value="Transparent" />
+                                                <Setter Property="BorderThickness" Value="1" />
+                                                <Setter Property="Cursor" Value="Hand" />
+                                                <Setter Property="GroupName" Value="QuickGfxPreset" />
+                                                <Setter Property="Template">
+                                                    <Setter.Value>
+                                                        <ControlTemplate TargetType="RadioButton">
+                                                            <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                                                    BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" Padding="8,2">
+                                                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter TargetName="Bd" Property="Background" Value="#131C2D" />
+                                                                    <Setter Property="Foreground" Value="#E2E8F0" />
+                                                                </Trigger>
+                                                                <Trigger Property="IsChecked" Value="True">
+                                                                    <Setter TargetName="Bd" Property="Background" Value="#2A2213" />
+                                                                    <Setter TargetName="Bd" Property="BorderBrush" Value="#D4A54A" />
+                                                                    <Setter Property="Foreground" Value="#FDE68A" />
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Setter.Value>
+                                                </Setter>
+                                            </Style>
+                                        </Border.Resources>
+                                        <StackPanel>
+                                            <Grid Margin="0,0,0,9">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="8" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="8" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="6" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="10" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Viewbox Width="15" Height="15" Margin="0,0,7,0" VerticalAlignment="Center">
+                                                        <Grid Width="24" Height="24">
+                                                            <Path Data="M4,7 L20,7 M4,12 L20,12 M4,17 L20,17" Stroke="#D4A54A" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                            <Ellipse Width="5" Height="5" Fill="#D4A54A" Margin="6,4.5,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" />
+                                                            <Ellipse Width="5" Height="5" Fill="#FDE68A" Margin="14,9.5,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" />
+                                                            <Ellipse Width="5" Height="5" Fill="#D4A54A" Margin="9,14.5,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" />
+                                                        </Grid>
+                                                    </Viewbox>
+                                                    <TextBlock Text="تنظیم سریع کیفیت گرافیک" FontSize="12.5" FontWeight="SemiBold" Foreground="#CBD5E1" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                                <Border Grid.Column="2" Background="#1E1A10" BorderBrush="#6B5324" BorderThickness="1" CornerRadius="5" Padding="7,2" VerticalAlignment="Center">
+                                                    <TextBlock FontSize="10" Foreground="#F3D999">
+                                                        <Run Text="پیشنهاد: " /><Run Text="{Binding RecommendedGraphicsLabel, Mode=OneWay}" FlowDirection="LeftToRight" FontWeight="Bold" />
+                                                    </TextBlock>
+                                                </Border>
+                                                <Border Grid.Column="4" Background="#2B1F0A" BorderBrush="#D97706" BorderThickness="1" CornerRadius="5" Padding="7,2" VerticalAlignment="Center"
+                                                        Visibility="{Binding IsPresetCustomSelected, Converter={StaticResource BoolToVis}}">
+                                                    <TextBlock Text="سفارشی" FontSize="10" FontWeight="Bold" Foreground="#FDE68A" />
+                                                </Border>
+                                                <ComboBox Grid.Column="6" Height="30" MinWidth="210" FontSize="10.5" VerticalAlignment="Center"
+                                                          ToolTip="مانیتور اجرای بازی"
+                                                          ItemsSource="{Binding QuickMonitorOptions}"
+                                                          SelectedIndex="{Binding QuickMonitorIndex}" />
+                                                <ComboBox Grid.Column="8" Height="30" MinWidth="122" FontSize="10.5" VerticalAlignment="Center"
+                                                          ToolTip="رفرش‌ریت (Hz)"
+                                                          ItemsSource="{Binding RefreshRateOptions}"
+                                                          SelectedIndex="{Binding QuickRefreshRateIndex}" />
+                                                <Button Grid.Column="10" Height="26" Padding="8,0" FontSize="11" Cursor="Hand"
+                                                        Foreground="#94A3B8" Background="Transparent" BorderThickness="0"
+                                                        Command="{Binding OpenAdvancedGraphicsCommand}">
+                                                    <Button.Template>
+                                                        <ControlTemplate TargetType="Button">
+                                                            <Border x:Name="Bd" Background="Transparent" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                                                                <TextBlock Text="تنظیمات پیشرفته ◂" FontSize="11" FontWeight="SemiBold" Foreground="{TemplateBinding Foreground}" VerticalAlignment="Center" />
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter TargetName="Bd" Property="Background" Value="#141D2E" />
+                                                                    <Setter Property="Foreground" Value="#E2E8F0" />
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Button.Template>
+                                                </Button>
+                                            </Grid>
+
+                                            <!-- Single unified recessed segmented track (reads unmistakably as a quality selector, NOT a button toolbar!) -->
+                                            <Border Background="#05080F" BorderBrush="#1B2639" BorderThickness="1" CornerRadius="9" Padding="3">
+                                                <UniformGrid Columns="6">
+                                                    <RadioButton Style="{StaticResource GfxSegItem}"
+                                                                 IsChecked="{Binding IsPresetAutoSelected, Mode=OneWay}" Command="{Binding SelectQuickGraphicsPresetCommand}" CommandParameter="Auto">
+                                                        <StackPanel HorizontalAlignment="Center">
+                                                            <TextBlock Text="خودکار" FontSize="12" FontWeight="Bold" HorizontalAlignment="Center" />
+                                                            <TextBlock Text="{Binding QuickAutoSubLabel}" FontSize="9.5" Opacity="0.78" HorizontalAlignment="Center" Margin="0,-1,0,0" />
+                                                        </StackPanel>
+                                                    </RadioButton>
+                                                    <RadioButton Style="{StaticResource GfxSegItem}"
+                                                                 IsChecked="{Binding IsPresetUltraSelected, Mode=OneWay}" Command="{Binding SelectQuickGraphicsPresetCommand}" CommandParameter="Ultra">
+                                                        <StackPanel HorizontalAlignment="Center">
+                                                            <TextBlock Text="فوق‌العاده" FontSize="12" FontWeight="Bold" HorizontalAlignment="Center" />
+                                                            <TextBlock Text="Ultra" FlowDirection="LeftToRight" FontSize="9.5" Opacity="0.72" HorizontalAlignment="Center" Margin="0,-1,0,0" />
+                                                        </StackPanel>
+                                                    </RadioButton>
+                                                    <RadioButton Style="{StaticResource GfxSegItem}"
+                                                                 IsChecked="{Binding IsPresetHighSelected, Mode=OneWay}" Command="{Binding SelectQuickGraphicsPresetCommand}" CommandParameter="High">
+                                                        <StackPanel HorizontalAlignment="Center">
+                                                            <TextBlock Text="بالا" FontSize="12" FontWeight="Bold" HorizontalAlignment="Center" />
+                                                            <TextBlock Text="High" FlowDirection="LeftToRight" FontSize="9.5" Opacity="0.72" HorizontalAlignment="Center" Margin="0,-1,0,0" />
+                                                        </StackPanel>
+                                                    </RadioButton>
+                                                    <RadioButton Style="{StaticResource GfxSegItem}"
+                                                                 IsChecked="{Binding IsPresetMediumSelected, Mode=OneWay}" Command="{Binding SelectQuickGraphicsPresetCommand}" CommandParameter="Medium">
+                                                        <StackPanel HorizontalAlignment="Center">
+                                                            <TextBlock Text="متوسط" FontSize="12" FontWeight="Bold" HorizontalAlignment="Center" />
+                                                            <TextBlock Text="Medium" FlowDirection="LeftToRight" FontSize="9.5" Opacity="0.72" HorizontalAlignment="Center" Margin="0,-1,0,0" />
+                                                        </StackPanel>
+                                                    </RadioButton>
+                                                    <RadioButton Style="{StaticResource GfxSegItem}"
+                                                                 IsChecked="{Binding IsPresetLowSelected, Mode=OneWay}" Command="{Binding SelectQuickGraphicsPresetCommand}" CommandParameter="Low">
+                                                        <StackPanel HorizontalAlignment="Center">
+                                                            <TextBlock Text="سبک" FontSize="12" FontWeight="Bold" HorizontalAlignment="Center" />
+                                                            <TextBlock Text="Low" FlowDirection="LeftToRight" FontSize="9.5" Opacity="0.72" HorizontalAlignment="Center" Margin="0,-1,0,0" />
+                                                        </StackPanel>
+                                                    </RadioButton>
+                                                    <RadioButton Style="{StaticResource GfxSegItem}"
+                                                                 IsChecked="{Binding IsPresetPotatoSelected, Mode=OneWay}" Command="{Binding SelectQuickGraphicsPresetCommand}" CommandParameter="Potato">
+                                                        <StackPanel HorizontalAlignment="Center">
+                                                            <TextBlock Text="حداقل" FontSize="12" FontWeight="Bold" HorizontalAlignment="Center" />
+                                                            <TextBlock Text="Compat" FlowDirection="LeftToRight" FontSize="9.5" Opacity="0.72" HorizontalAlignment="Center" Margin="0,-1,0,0" />
+                                                        </StackPanel>
+                                                    </RadioButton>
+                                                </UniformGrid>
+                                            </Border>
+
+                                            <Grid Margin="2,8,2,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="12" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="{Binding GraphicsQuickDescription}" FontSize="11" Foreground="#8B9BB4" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="2" Text="{Binding GraphicsQuickSummary}" FontSize="10" Foreground="#C4A564" FlowDirection="LeftToRight" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                            </Grid>
                                         </StackPanel>
                                     </Border>
 
@@ -1243,6 +1431,65 @@
                                                              IsEnabled="{Binding SettingUseLocalServer}" />
                                                 </StackPanel>
                                             </Border>
+                                            <!-- DEBUG-only Hardware & Preset Simulator (completely hidden in Release builds!) -->
+                                            <Border Background="#1A160E" BorderBrush="#6B4F1D" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,0,0,14"
+                                                    Visibility="{Binding IsDevMode, Converter={StaticResource BoolToVis}}">
+                                                <StackPanel>
+                                                    <Grid Margin="0,0,0,8">
+                                                        <TextBlock Text="شبیه‌ساز سخت‌افزار و پریست گرافیکی (فقط توسعه‌دهنده / Debug)" FontSize="13" FontWeight="Bold" Foreground="#FDE68A" VerticalAlignment="Center" />
+                                                        <Border Background="#2D220D" BorderBrush="#B45309" BorderThickness="1" CornerRadius="5" Padding="7,2" HorizontalAlignment="Right">
+                                                            <TextBlock Text="DEV ONLY" FontSize="10" FontWeight="Bold" Foreground="#FCD34D" FlowDirection="LeftToRight" />
+                                                        </Border>
+                                                    </Grid>
+                                                    <TextBlock Text="اسپک سیستم مجازی را انتخاب کنید تا خروجی تشخیص خودکار و تنظیمات بازی را روی سیستم خودتان آزمایش کنید. قبل از اعمال، بکاپ کامل فایل‌ها گرفته می‌شود." FontSize="11" Foreground="#D4B878" TextWrapping="Wrap" Margin="0,0,0,10" />
+                                                    <Grid Margin="0,0,0,9">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="1.4*" />
+                                                            <ColumnDefinition Width="12" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel Grid.Column="0">
+                                                            <TextBlock Text="اسپک شبیه‌سازی‌شده:" FontSize="11.5" Foreground="#E5C98B" />
+                                                            <ComboBox Height="38" ItemsSource="{Binding SimulatedSpecs}" DisplayMemberPath="DisplayName" SelectedIndex="{Binding SelectedSimulatedSpecIndex}" Margin="0,5,0,0" />
+                                                        </StackPanel>
+                                                        <StackPanel Grid.Column="2">
+                                                            <TextBlock Text="انتخاب پریست:" FontSize="11.5" Foreground="#E5C98B" />
+                                                            <ComboBox Height="38" ItemsSource="{Binding DevSimPresetOverrideOptions}" SelectedIndex="{Binding DevSimPresetOverrideIndex}" Margin="0,5,0,0" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                    <Grid Margin="0,0,0,9">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="12" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel Grid.Column="0">
+                                                            <TextBlock Text="محدودیت FPS برای شبیه‌سازی کندی:" FontSize="11.5" Foreground="#E5C98B" />
+                                                            <ComboBox Height="36" ItemsSource="{Binding DevSimFpsCapOptions}" SelectedIndex="{Binding DevSimFpsCapIndex}" Margin="0,5,0,0" />
+                                                        </StackPanel>
+                                                        <StackPanel Grid.Column="2">
+                                                            <TextBlock Text="محدودیت هسته CPU (ProcessorAffinity):" FontSize="11.5" Foreground="#E5C98B" />
+                                                            <ComboBox Height="36" ItemsSource="{Binding DevSimAffinityOptions}" SelectedIndex="{Binding DevSimAffinityIndex}" Margin="0,5,0,0" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                    <CheckBox Content="فعال‌سازی gpuprobe=1 (ثبت gpu_frames.csv برای مقایسه واقعی هزینه GPU هر پریست)" IsChecked="{Binding DevSimGpuProbe}" Foreground="#FDE68A" Margin="0,0,0,9" />
+                                                    <Border Background="#110E08" BorderBrush="#4B3818" BorderThickness="1" CornerRadius="7" Padding="10,8" Margin="0,0,0,10">
+                                                        <StackPanel>
+                                                            <TextBlock Text="{Binding DevSimRecommendationText}" FontSize="11" Foreground="#FDE68A" TextWrapping="Wrap" Margin="0,0,0,4" />
+                                                            <TextBlock Text="{Binding DevSimDiffPreview}" FontSize="10.5" Foreground="#CBD5E1" FlowDirection="LeftToRight" TextWrapping="Wrap" FontFamily="Consolas" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="10" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Button Grid.Column="0" Style="{StaticResource PrimaryButton}" Height="36" Content="اعمال موقت این شبیه‌سازی روی بازی" Command="{Binding ApplyDevSimulationCommand}" />
+                                                        <Button Grid.Column="2" Style="{StaticResource SecondaryButton}" Height="36" Padding="16,0" Content="بازگشت به سخت‌افزار واقعی" Command="{Binding RestoreDevSimulationCommand}" IsEnabled="{Binding IsDevSimActive}" />
+                                                    </Grid>
+                                                </StackPanel>
+                                            </Border>
                                             <Grid Margin="0,0,0,14">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
@@ -1295,6 +1542,10 @@
                                                     </Grid>
                                                     <TextBlock Text="{Binding CpuDisplay}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" FlowDirection="LeftToRight" HorizontalAlignment="Left" Margin="0,6,0,6" />
                                                     <TextBlock Text="{Binding PrereqDetailText}" FontSize="11.5" Foreground="{StaticResource TextDimBrush}" FlowDirection="LeftToRight" HorizontalAlignment="Left" />
+                                                    <TextBlock FontSize="11.5" Foreground="#93C5FD" Margin="0,7,0,0">
+                                                        <Run Text="پریست گرافیکی فعال: " /><Run Text="{Binding GraphicsPresetBadge, Mode=OneWay}" FlowDirection="LeftToRight" FontWeight="Bold" />
+                                                        <Run Text="   •   پیشنهاد سیستم: " /><Run Text="{Binding RecommendedGraphicsLabel, Mode=OneWay}" FlowDirection="LeftToRight" FontWeight="Bold" />
+                                                    </TextBlock>
                                                 </StackPanel>
                                             </Border>
                                         </StackPanel>
@@ -1993,6 +2244,151 @@
                                             <ComboBoxItem Content="English (انگلیسی)" />
                                         </ComboBox>
                                         <CheckBox Content="نمایش آمار FPS و فریم‌تایم DXVK روی صفحه (dxvk.hud)" IsChecked="{Binding SettingDxvkHud}" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Monitor & Refresh Rate -->
+                                <Border Background="#0B1018" BorderBrush="#233046" BorderThickness="1" CornerRadius="11" Padding="16,12" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <TextBlock Text="مانیتور و رفرش‌ریت نمایشگر" FontSize="13.5" FontWeight="Bold" Foreground="#93C5FD" Margin="0,0,0,8" />
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="1.6*" />
+                                                <ColumnDefinition Width="12" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0">
+                                                <TextBlock Text="مانیتور اجرای بازی:" FontSize="12" Foreground="{StaticResource TextMutedBrush}" />
+                                                <ComboBox Height="38" ItemsSource="{Binding MonitorOptions}" SelectedIndex="{Binding SettingMonitorIndex}" Margin="0,5,0,0" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2">
+                                                <TextBlock Text="رفرش‌ریت (Hz):" FontSize="12" Foreground="{StaticResource TextMutedBrush}" />
+                                                <ComboBox Height="38" ItemsSource="{Binding RefreshRateOptions}" SelectedIndex="{Binding SettingRefreshRateIndex}" Margin="0,5,0,0" />
+                                            </StackPanel>
+                                        </Grid>
+                                        <TextBlock Text="در حالت خودکار، رفرش‌ریت دقیقاً مطابق مانیتور انتخاب‌شده تنظیم می‌شود (دیگر روی ۱۶۵ هرتز قفل نمی‌ماند)." FontSize="10.5" Foreground="{StaticResource TextDimBrush}" TextWrapping="Wrap" Margin="0,7,0,0" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Graphics Quality & Presets -->
+                                <Border Background="#0B1018" BorderBrush="#233046" BorderThickness="1" CornerRadius="11" Padding="16,12" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,8">
+                                            <TextBlock Text="کیفیت گرافیک و پریست خودکار" FontSize="13.5" FontWeight="Bold" Foreground="#93C5FD" VerticalAlignment="Center" />
+                                            <Border Background="#12233E" BorderBrush="#2B5EA8" BorderThickness="1" CornerRadius="6" Padding="8,2" HorizontalAlignment="Right">
+                                                <TextBlock FontSize="10.5" Foreground="#BAE6FD">
+                                                    <Run Text="پیشنهاد سیستم شما: " /><Run Text="{Binding RecommendedGraphicsLabel, Mode=OneWay}" FlowDirection="LeftToRight" FontWeight="Bold" />
+                                                </TextBlock>
+                                            </Border>
+                                        </Grid>
+                                        <TextBlock Text="پریست گرافیکی:" FontSize="12" Foreground="{StaticResource TextMutedBrush}" />
+                                        <ComboBox Height="38" ItemsSource="{Binding GraphicsPresetOptions}" SelectedIndex="{Binding SettingGraphicsPresetIndex}" Margin="0,5,0,6" />
+                                        <TextBlock Text="{Binding GraphicsPresetDescription}" FontSize="11.5" Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,0,0,3" />
+                                        <TextBlock Text="{Binding GraphicsReasonText}" FontSize="10.5" Foreground="{StaticResource TextDimBrush}" TextWrapping="Wrap" Margin="0,0,0,9" />
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="10" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Style="{StaticResource SecondaryButton}" Height="32" Padding="13,0" FontSize="11.5" Content="تنظیمات پیشرفته ▾" Command="{Binding ToggleAdvancedGraphicsCommand}" />
+                                            <Button Grid.Column="2" Style="{StaticResource SecondaryButton}" Height="32" Padding="13,0" FontSize="11.5" Content="بازگشت به خودکار" Command="{Binding ResetGraphicsAutoCommand}" />
+                                        </Grid>
+
+                                        <!-- Collapsible Advanced Graphics Overrides -->
+                                        <Border Background="#070B12" BorderBrush="#1E2B40" BorderThickness="1" CornerRadius="9" Padding="12,11" Margin="0,10,0,0"
+                                                Visibility="{Binding ShowAdvancedGraphics, Converter={StaticResource BoolToVis}}">
+                                            <StackPanel>
+                                                <TextBlock Text="تغییر هر گزینه زیر پریست را به Custom تبدیل می‌کند و لانچر دیگر آن را بازنویسی نمی‌کند." FontSize="10.5" Foreground="{StaticResource TextDimBrush}" TextWrapping="Wrap" Margin="0,0,0,9" />
+                                                <Grid Margin="0,0,0,8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="12" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0">
+                                                        <TextBlock Text="آنتی‌الیاسینگ (MSAA):" FontSize="11" Foreground="{StaticResource TextMutedBrush}" />
+                                                        <ComboBox Height="34" ItemsSource="{Binding GfxMultiSampleOptions}" SelectedIndex="{Binding GfxMultiSamplesIndex}" Margin="0,4,0,0" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2">
+                                                        <TextBlock Text="سایه و GTAO صفحه‌نمایش:" FontSize="11" Foreground="{StaticResource TextMutedBrush}" />
+                                                        <ComboBox Height="34" ItemsSource="{Binding GfxSsModeOptions}" SelectedIndex="{Binding GfxSsModeIndex}" Margin="0,4,0,0" />
+                                                    </StackPanel>
+                                                </Grid>
+                                                <Grid Margin="0,0,0,8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="12" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0">
+                                                        <TextBlock Text="رزولوشن سایه خورشید:" FontSize="11" Foreground="{StaticResource TextMutedBrush}" />
+                                                        <ComboBox Height="34" ItemsSource="{Binding GfxShadowResOptions}" SelectedIndex="{Binding GfxShadowResIndex}" Margin="0,4,0,0" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2">
+                                                        <TextBlock Text="سایه‌گیری واحدها (CPU):" FontSize="11" Foreground="{StaticResource TextMutedBrush}" />
+                                                        <ComboBox Height="34" ItemsSource="{Binding GfxShadowModeOptions}" SelectedIndex="{Binding GfxShadowModeIndex}" Margin="0,4,0,0" />
+                                                    </StackPanel>
+                                                </Grid>
+                                                <Grid Margin="0,0,0,8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="12" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0">
+                                                        <TextBlock Text="فاصله High-LOD مدل‌ها:" FontSize="11" Foreground="{StaticResource TextMutedBrush}" />
+                                                        <ComboBox Height="34" ItemsSource="{Binding GfxHighLodOptions}" SelectedIndex="{Binding GfxHighLodIndex}" Margin="0,4,0,0" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2">
+                                                        <TextBlock Text="وضوح بافت در دوردست (LOD Bias):" FontSize="11" Foreground="{StaticResource TextMutedBrush}" />
+                                                        <ComboBox Height="34" ItemsSource="{Binding GfxLodBiasOptions}" SelectedIndex="{Binding GfxLodBiasIndex}" Margin="0,4,0,0" />
+                                                    </StackPanel>
+                                                </Grid>
+                                                <Grid Margin="0,0,0,8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="12" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0">
+                                                        <TextBlock Text="اتمسفر نسل جدید (Next-Gen):" FontSize="11" Foreground="{StaticResource TextMutedBrush}" />
+                                                        <ComboBox Height="34" ItemsSource="{Binding GfxNextGenPresetOptions}" SelectedIndex="{Binding GfxNextGenPresetIndex}" Margin="0,4,0,0" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2">
+                                                        <TextBlock Text="کش UI در رم (مگابایت):" FontSize="11" Foreground="{StaticResource TextMutedBrush}" />
+                                                        <ComboBox Height="34" ItemsSource="{Binding GfxUiCacheOptions}" SelectedIndex="{Binding GfxUiCacheIndex}" Margin="0,4,0,0" />
+                                                    </StackPanel>
+                                                </Grid>
+                                                <Grid Margin="0,0,0,8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="12" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0">
+                                                        <TextBlock Text="نرخ نمونه‌برداری انیمیشن (شلوغی):" FontSize="11" Foreground="{StaticResource TextMutedBrush}" />
+                                                        <ComboBox Height="34" ItemsSource="{Binding GfxAnimRateOptions}" SelectedIndex="{Binding GfxAnimRateIndex}" Margin="0,4,0,0" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2" VerticalAlignment="Bottom">
+                                                        <CheckBox Content="SSAA انتخابی داخل 8× MSAA (سنگین)" IsChecked="{Binding GfxSsaaEnabled}" Margin="0,0,0,4" />
+                                                        <CheckBox Content="موتور GTAO v2 Cinema" IsChecked="{Binding GfxSsV2}" />
+                                                    </StackPanel>
+                                                </Grid>
+                                                <UniformGrid Columns="3" Margin="0,4,0,0">
+                                                    <CheckBox Content="POM سه‌بعدی قلعه" IsChecked="{Binding GfxPomV2}" Margin="0,0,4,6" />
+                                                    <CheckBox Content="برجستگی سنگ (Relief)" IsChecked="{Binding GfxReliefP6}" Margin="0,0,4,6" />
+                                                    <CheckBox Content="فرسایش قلعه" IsChecked="{Binding GfxCastleWeather}" Margin="0,0,0,6" />
+                                                    <CheckBox Content="زمین پیشرفته v2" IsChecked="{Binding GfxTerrainV2}" Margin="0,0,4,6" />
+                                                    <CheckBox Content="آب موج‌دار v2" IsChecked="{Binding GfxWaterV2}" Margin="0,0,4,6" />
+                                                    <CheckBox Content="درختان سه‌بعدی v3" IsChecked="{Binding GfxTreeV3}" Margin="0,0,0,6" />
+                                                    <CheckBox Content="تکان باد درخت‌ها" IsChecked="{Binding GfxTreeP3}" Margin="0,0,4,0" />
+                                                    <CheckBox Content="صخره برجسته P5" IsChecked="{Binding GfxCliffP5}" Margin="0,0,4,0" />
+                                                    <CheckBox Content="نورپردازی ACES+Bloom" IsChecked="{Binding GfxPostP2}" />
+                                                </UniformGrid>
+                                            </StackPanel>
+                                        </Border>
                                     </StackPanel>
                                 </Border>
 
