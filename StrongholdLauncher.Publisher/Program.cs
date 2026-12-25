@@ -13,6 +13,7 @@ internal static class Program
     private static readonly HashSet<string> ExcludedRootFiles = new(StringComparer.OrdinalIgnoreCase)
     {
         ".gitignore", "frametimes.csv", "freeze_report.log", "gpu_frames.csv", "installscript.vdf",
+        "perf_summary.json", "perf_summary.json.tmp",
         "profile_report.txt", "replay_play.txt", "replay_runtime.json", "resources.log", "sh2perf.log", "sh2perf_p2.log",
         "Stronghold Legends V1.3 Trainer +5 MrAntiFun.EXE", "STRONGHOLD2_REMASTER_BLUEPRINT.md",
         "StrongholdLegends.exe.before_refresh", "StrongholdLegends_d3d9.log",

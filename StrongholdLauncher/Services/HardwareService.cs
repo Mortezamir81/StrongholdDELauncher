@@ -353,6 +353,7 @@ public sealed class HardwareService
     private static List<GpuInfo> EnumerateGpusDxgi()
     {
         var list = new List<GpuInfo>();
+        var seen = new HashSet<(uint VendorId, uint DeviceId, long Vram, string Name)>();
         var drivers = ReadGpuDriverVersions();
         IntPtr factory = IntPtr.Zero;
         try
@@ -376,6 +377,11 @@ public sealed class HardwareService
                     {
                         // Skip Microsoft Basic Render Driver (DXGI_ADAPTER_FLAG_SOFTWARE = 2)
                         if ((desc.Flags & 2) != 0) continue;
+                        var gpuName = desc.Description.Trim();
+                        var vram = (long)desc.DedicatedVideoMemory;
+                        // Deduplicate indirect/virtual display adapters that alias the same physical GPU
+                        if (!seen.Add((desc.VendorId, desc.DeviceId, vram, gpuName.ToUpperInvariant())))
+                            continue;
                         var vName = desc.VendorId switch
                         {
                             0x10DE => "NVIDIA",
@@ -383,14 +389,14 @@ public sealed class HardwareService
                             0x8086 => "Intel",
                             _ => $"0x{desc.VendorId:X4}"
                         };
-                        var drv = drivers.TryGetValue(desc.Description.Trim(), out var d) ? d : "";
+                        var drv = drivers.TryGetValue(gpuName, out var d) ? d : "";
                         list.Add(new GpuInfo
                         {
-                            Name = desc.Description.Trim(),
+                            Name = gpuName,
                             Vendor = vName,
                             VendorId = desc.VendorId,
                             DeviceId = desc.DeviceId,
-                            DedicatedVramBytes = (long)desc.DedicatedVideoMemory,
+                            DedicatedVramBytes = vram,
                             SharedSystemMemoryBytes = (long)desc.SharedSystemMemory,
                             DriverVersion = drv,
                             IsPrimary = list.Count == 0

@@ -1547,6 +1547,19 @@ public sealed partial class MainViewModel : ObservableObject
                 StatusMessage = _isGameInstalled ? "حالت آفلاین — بازی آماده اجراست." : "سرور در دسترس نیست (حالت آفلاین).";
             }
             if (IsServerOnline) ResetLivePulseBaseline(initialPulse);
+            if (!IsDevSimActive && Directory.Exists(Settings.GameInstallDir))
+            {
+                var startupPreset = Settings.SelectedGraphicsPreset == GraphicsPresetId.Auto
+                    ? _hwRecommendation.Preset
+                    : Settings.SelectedGraphicsPreset;
+                var startupTier = _hwService.ResolveEffectiveTier(Settings.SelectedCpuTier, Hardware);
+                PerfTelemetryService.TryUploadPendingOnStartup(
+                    _api, Settings.GameInstallDir, Hardware, startupTier,
+                    Settings.SelectedGraphicsPreset, startupPreset, _hwRecommendation,
+                    Settings.GraphicsUserModified, Settings.GraphicsAutoAppliedOnce,
+                    Settings.SelectedMonitorDevice, Settings.SelectedRefreshRate,
+                    Settings.InstalledGameVersion);
+            }
         }
         catch (Exception ex)
         {
@@ -1731,6 +1744,8 @@ public sealed partial class MainViewModel : ObservableObject
             SyncRemoteRelayIfAuto();
             SyncReplayRuntimeConfig();
             var launchUtc = DateTime.UtcNow;
+            var isSim = IsDevMode && IsDevSimActive;
+            if (!isSim) PerfTelemetryService.ClearStaleBeforeLaunch(Settings.GameInstallDir);
             var proc = Process.Start(new ProcessStartInfo
             {
                 FileName = exePath,
@@ -1739,11 +1754,23 @@ public sealed partial class MainViewModel : ObservableObject
             });
             if (proc != null)
             {
-                if (IsDevMode && IsDevSimActive && _activeDevAffinityMask != 0)
+                if (isSim && _activeDevAffinityMask != 0)
                 {
                     try { proc.ProcessorAffinity = (IntPtr)_activeDevAffinityMask; } catch { }
                 }
                 _gameCrashMonitor.MonitorGameProcess(proc, Settings.GameInstallDir, Settings.InstalledGameVersion, launchUtc);
+                if (!isSim)
+                {
+                    var effPreset = Settings.SelectedGraphicsPreset == GraphicsPresetId.Auto
+                        ? _hwRecommendation.Preset
+                        : Settings.SelectedGraphicsPreset;
+                    PerfTelemetryService.MonitorAndUploadAsync(
+                        proc, _api, Settings.GameInstallDir, Hardware, effTier,
+                        Settings.SelectedGraphicsPreset, effPreset, _hwRecommendation,
+                        Settings.GraphicsUserModified, Settings.GraphicsAutoAppliedOnce,
+                        Settings.SelectedMonitorDevice, Settings.SelectedRefreshRate,
+                        Settings.InstalledGameVersion, launchUtc);
+                }
             }
             StatusMessage = "بازی اجرا شد. از بازی لذت ببرید!";
             return true;

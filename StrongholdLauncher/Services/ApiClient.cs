@@ -277,6 +277,21 @@ public sealed class ApiClient : IDisposable
         }
     }
 
+    public async Task<bool> SendPerfReportAsync(object payload, CancellationToken ct = default)
+    {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(10));
+        try
+        {
+            using var resp = await Http.PostAsJsonAsync($"{BaseUrl}/api/telemetry/perf", payload, timeoutCts.Token).ConfigureAwait(false);
+            return resp.IsSuccessStatusCode;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     // --- Auth ---
     public async Task<(bool Ok, string? Error, StoredSession? Session)> LoginAsync(string username, string password, CancellationToken ct = default)
     {
