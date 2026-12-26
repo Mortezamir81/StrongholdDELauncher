@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 
 namespace StrongholdLauncher.Services;
@@ -39,7 +40,11 @@ public static class ReplayFileService
             autoUpload = true,
             gameVersion = string.IsNullOrWhiteSpace(gameVersion) ? "1.0.5" : gameVersion.Trim()
         };
-        var json = JsonSerializer.Serialize(obj, new JsonSerializerOptions { WriteIndented = true });
+        var json = JsonSerializer.Serialize(obj, new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        });
         File.WriteAllText(path, json, new UTF8Encoding(false));
     }
 
