@@ -183,6 +183,14 @@ public static class PerfTelemetryService
         var sh2perfSnap = ReadSanitizedIni(Path.Combine(gameDir, "sh2perf.ini"));
         var dxvkSnap = ReadSanitizedDxvk(Path.Combine(gameDir, "dxvk.conf"));
         var xmlSnap = ReadSanitizedGraphicsXml(GraphicsPresetService.DefaultGraphicsXmlPath);
+        var diag = GameDiagnosticsService.AnalyzeGameDir(gameDir);
+
+        int resW = IntProp("res_w");
+        int resH = IntProp("res_h");
+        int refreshHz = IntProp("refresh_hz");
+        if (resW <= 0 && diag.ParsedResW > 0) resW = diag.ParsedResW;
+        if (resH <= 0 && diag.ParsedResH > 0) resH = diag.ParsedResH;
+        if (refreshHz <= 0 && diag.ParsedRefreshHz > 0) refreshHz = diag.ParsedRefreshHz;
 
         // Prefer live INI ss_mode/shadow_res when present so manual edits are reflected accurately
         int ssMode = IntProp("ss_mode");
@@ -244,6 +252,29 @@ public static class PerfTelemetryService
                     refreshHz = m.RefreshHz,
                     friendly = m.FriendlyName
                 }).ToList()
+            },
+            diagnostics = new
+            {
+                hasNonAsciiPath = diag.HasNonAsciiPath,
+                ansiCodePage = diag.AnsiCodePage,
+                windowsDpiScalePct = diag.WindowsDpiScalePct,
+                originalsInterfaceCount = diag.OriginalsInterfaceCount,
+                uiCacheFileCount = diag.UiCacheFileCount,
+                dxrendererHooked = diag.DxrendererHooked,
+                uiScaleOn = diag.UiScaleOn,
+                uiScaleFirstRectScaled = diag.UiScaleFirstRectScaled,
+                uiScaleUnexpectedCode = diag.UiScaleUnexpectedCode,
+                uiScaleAtlases = diag.UiScaleAtlases.Take(16).ToDictionary(k => k.Key, v => v.Value),
+                dxvkVersion = diag.DxvkVersion,
+                dxvkAdapter = diag.DxvkAdapter,
+                dxvkDriver = diag.DxvkDriver,
+                dxvkLockBypass = diag.DxvkLockBypass,
+                dxvkCacheFlags = diag.DxvkEffectiveCacheFlags,
+                dxvkWarnCount = diag.DxvkWarnCount,
+                dxvkErrCount = diag.DxvkErrCount,
+                fastPostTarget = diag.FastPostTarget,
+                persianInitOk = diag.PersianInitOk,
+                anomalies = diag.Anomalies
             }
         };
 
@@ -271,9 +302,9 @@ public static class PerfTelemetryService
             osDesc = string.IsNullOrWhiteSpace(hw.OsDescription) ? null : hw.OsDescription.Trim(),
             monitorCount = hw.Monitors.Count,
             isPrimaryMonitor = targetMon?.IsPrimary ?? true,
-            resW = IntProp("res_w"),
-            resH = IntProp("res_h"),
-            refreshHz = IntProp("refresh_hz"),
+            resW,
+            resH,
+            refreshHz,
             isBorderless,
             displayMode,
             preset = effectivePreset.ToString(),

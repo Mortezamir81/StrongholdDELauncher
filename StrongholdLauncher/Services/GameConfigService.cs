@@ -172,10 +172,10 @@ public sealed class GameConfigService
         var otherKey = tier == DxvkTier.V2_4 ? "d3d9.cachedWriteOnlyBuffers" : "d3d9.cachedDynamicBuffers";
         var updated = content;
 
-        var rxOther = new Regex($@"^([ \t]*){Regex.Escape(otherKey)}[ \t]*=[^\r\n]*$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+        var rxOther = new Regex($@"^([ \t]*){Regex.Escape(otherKey)}[ \t]*=[^\r\n]*\r?$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
         if (rxOther.IsMatch(updated))
             updated = rxOther.Replace(updated, $"$1{targetKey} = True");
-        else if (!Regex.IsMatch(updated, $@"^[ \t]*{Regex.Escape(targetKey)}[ \t]*=", RegexOptions.Multiline | RegexOptions.IgnoreCase))
+        else if (!Regex.IsMatch(updated, $@"^[ \t]*{Regex.Escape(targetKey)}[ \t]*=[^\r\n]*\r?$", RegexOptions.Multiline | RegexOptions.IgnoreCase))
         {
             var eol = updated.Contains("\r\n") ? "\r\n" : "\n";
             if (updated.Length > 0 && !updated.EndsWith('\n')) updated += eol;

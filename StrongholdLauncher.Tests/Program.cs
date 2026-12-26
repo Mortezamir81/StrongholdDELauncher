@@ -495,6 +495,20 @@ internal static class Program
             GameConfigService.UpdateDxvkConfForTier(confNoKey, DxvkTier.V2_4);
             Expect(File.ReadAllText(confNoKey).Contains("d3d9.cachedDynamicBuffers = True", StringComparison.Ordinal),
                 "DXVK-08 missing key appends cachedDynamicBuffers");
+
+            // CRLF (\r\n) dxvk.conf must replace cachedWriteOnlyBuffers cleanly without keeping both keys
+            var confCrlf = Path.Combine(tmpGame, "dxvk_crlf.conf");
+            File.WriteAllText(confCrlf, "d3d9.presentInterval = 1\r\nd3d9.cachedWriteOnlyBuffers = True\r\nd3d9.dpiAware = False\r\n");
+            GameConfigService.UpdateDxvkConfForTier(confCrlf, DxvkTier.V2_4);
+            var crlfV2 = File.ReadAllText(confCrlf);
+            Expect(crlfV2.Contains("d3d9.cachedDynamicBuffers = True", StringComparison.Ordinal) &&
+                   !crlfV2.Contains("d3d9.cachedWriteOnlyBuffers", StringComparison.Ordinal),
+                $"DXVK-09 CRLF switch to V2_4 left duplicate key:\n{crlfV2}");
+            GameConfigService.UpdateDxvkConfForTier(confCrlf, DxvkTier.V3_1);
+            var crlfV3 = File.ReadAllText(confCrlf);
+            Expect(crlfV3.Contains("d3d9.cachedWriteOnlyBuffers = True", StringComparison.Ordinal) &&
+                   !crlfV3.Contains("d3d9.cachedDynamicBuffers", StringComparison.Ordinal),
+                $"DXVK-10 CRLF switch back to V3_1 left duplicate key:\n{crlfV3}");
         }
         finally
         {
@@ -557,6 +571,145 @@ internal static class Program
         Console.WriteLine("[VK/GPU] VulkanProbeService, DXVK log analysis & GpuPreferenceService checks OK");
     }
 
+    private static void TestGameDiagnosticsService()
+    {
+        // Case 1: Clean healthy session log -> 0 anomalies, parsed display + uiScale atlases
+        const string goodSh2 = """
+            display: PerMonitorV2 DPI set=1 (err=0, awareness=2 [0=unaware,1=system,2=permon])
+            dxrenderer.dll texture loads: hooked, ui cache on
+            ui scale: on (UI pictures bigger than their originals keep their layout)
+            persian: init ok (lang=fa)
+            display: primary adapter=0 device=\\.\DISPLAY1 bounds=(0,0 1920x1080) windowed=0 mode=1920x1080 reqHz=144 -> finalHz=144
+            dxvk lock bypass: verified DXVK v2.4.1 [device+0x430]=4
+            ui scale: interface\images.png 4x (4096 x 4096, original 1024 x 1024)
+            ui scale: first rectangle scaled 4x
+            ui scale: interface\avatars.png 2x (2048 x 1024, original 1024 x 512)
+            fastpost: 1x post/HUD target 1920x1080 (ds fmt=75, msaa=0)
+            """;
+        const string goodD3d9 = """
+            info:  DXVK: v2.4.1
+            info:    d3d9.cachedDynamicBuffers = True
+            info:  Device : NVIDIA GeForce RTX 2070 Super
+            info:  Driver : NVIDIA 621.47.0
+            """;
+        var repGood = GameDiagnosticsService.AnalyzeLogTexts(goodSh2, goodD3d9, @"C:\Games\Stronghold Legends");
+        Expect(repGood.Anomalies.Count == 0 && repGood.DxrendererHooked && repGood.UiScaleOn && repGood.UiScaleFirstRectScaled &&
+               repGood.UiScaleAtlases.Count == 2 && repGood.ParsedResW == 1920 && repGood.ParsedResH == 1080 &&
+               repGood.ParsedRefreshHz == 144 && repGood.DxvkVersion == "v2.4.1" && repGood.DxvkLockBypass == "v2.4.1",
+            $"DIAG-01 healthy session parse failed: anomalies={repGood.AnomalySignature} res={repGood.ParsedResW}x{repGood.ParsedResH}@{repGood.ParsedRefreshHz}");
+
+        // Case 2: Non-ASCII path + missing uiScale atlases + duplicate DXVK cache flags
+        const string badSh2 = """
+            dxrenderer.dll texture loads: hooked, ui cache on
+            ui scale: on (UI pictures bigger than their originals keep their layout)
+            persian: init ok (lang=fa)
+            """;
+        const string badD3d9 = """
+            info:  DXVK: v2.4.1
+            info:    d3d9.cachedWriteOnlyBuffers = True
+            info:    d3d9.cachedDynamicBuffers = True
+            """;
+        var repBad = GameDiagnosticsService.AnalyzeLogTexts(badSh2, badD3d9, @"C:\Users\آرین\Games\Stronghold Legends");
+        Expect(repBad.HasNonAsciiPath &&
+               repBad.Anomalies.Contains("NON_ASCII_PATH") &&
+               repBad.Anomalies.Contains("UISCALE_NO_ATLAS_SCALED") &&
+               repBad.Anomalies.Contains("DXVK_DUAL_CACHE_FLAGS"),
+            $"DIAG-02 anomalies mismatch: {repBad.AnomalySignature}");
+
+        // Case 3: Path redaction hides Windows username and tags non-ASCII
+        var redacted = GameDiagnosticsService.RedactPath(@"C:\Users\آرین\Games\Stronghold Legends");
+        Expect(!redacted.Contains("آرین", StringComparison.Ordinal) && redacted.Contains("<user>", StringComparison.Ordinal) &&
+               redacted.Contains("[NON_ASCII]", StringComparison.Ordinal),
+            $"DIAG-03 RedactPath failed: {redacted}");
+
+        // Case 4: Dashboard diagnostics policy gating
+        var polOff = new ApiClient.DiagnosticsPolicyDto { CollectAll = false, AutoAnomalies = false };
+        var polAuto = new ApiClient.DiagnosticsPolicyDto { CollectAll = false, AutoAnomalies = true };
+        var polAll = new ApiClient.DiagnosticsPolicyDto { CollectAll = true, AutoAnomalies = false };
+        var polUser = new ApiClient.DiagnosticsPolicyDto { CollectAll = false, AutoAnomalies = false, CollectUsers = ["Ariangh"] };
+        var polDev = new ApiClient.DiagnosticsPolicyDto { CollectAll = false, AutoAnomalies = false, CollectDevices = ["dev123"] };
+
+        Expect(!GameCrashMonitorService.EvaluatePolicyUpload(polOff, "Ariangh", "dev123", repBad).Upload, "DIAG-04 off skips even anomalies");
+        Expect(!GameCrashMonitorService.EvaluatePolicyUpload(polAuto, "other", "other", repGood).Upload, "DIAG-05 auto skips clean session");
+        Expect(GameCrashMonitorService.EvaluatePolicyUpload(polAuto, "other", "other", repBad) is { Upload: true, TargetedByPolicy: false }, "DIAG-06 auto uploads anomaly");
+        Expect(GameCrashMonitorService.EvaluatePolicyUpload(polAll, "other", "other", repGood) is { Upload: true, TargetedByPolicy: true }, "DIAG-07 collectAll uploads clean session");
+        Expect(GameCrashMonitorService.EvaluatePolicyUpload(polUser, "ariangh", "other", repGood) is { Upload: true, TargetedByPolicy: true }, "DIAG-08 target user case-insensitive");
+        Expect(GameCrashMonitorService.EvaluatePolicyUpload(polDev, "other", "DEV123", repGood) is { Upload: true, TargetedByPolicy: true }, "DIAG-09 target device case-insensitive");
+        Expect(GameCrashMonitorService.EvaluatePolicyUpload(null, "other", "other", repGood) is { Upload: false }, "DIAG-10 null policy skips clean session");
+        Expect(GameCrashMonitorService.EvaluatePolicyUpload(null, "other", "other", repBad) is { Upload: true, TargetedByPolicy: false }, "DIAG-11 null policy defaults autoAnomalies=true");
+
+        // Case 5: DXVK v3.1.1 log format ("Found device:" + multi-space "Driver   :")
+        const string v3D3d9 = """
+            info:  DXVK: v3.1.1
+            info:  Found device: NVIDIA GeForce RTX 4070 SUPER (NVIDIA 616.92.0)
+            info:    Driver   : NVIDIA 616.92.0
+            info:    d3d9.cachedWriteOnlyBuffers = True
+            """;
+        var repV3 = GameDiagnosticsService.AnalyzeLogTexts(goodSh2, v3D3d9, @"C:\Games\Stronghold Legends");
+        Expect(repV3.DxvkAdapter.Contains("RTX 4070 SUPER", StringComparison.Ordinal) &&
+               repV3.DxvkDriver == "NVIDIA 616.92.0",
+            $"DIAG-12 DXVK v3.1.1 adapter/driver parse failed: adapter='{repV3.DxvkAdapter}' driver='{repV3.DxvkDriver}'");
+
+        Console.WriteLine("[DIAG] GameDiagnosticsService checks OK");
+    }
+
+    private static void TestBaselineGraphicsXmlDefaults()
+    {
+        var tmpDir = Path.Combine(Path.GetTempPath(), "shl_xml_base_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            // Case 1: Fresh install creates full 26-tag baseline XML
+            var freshXml = Path.Combine(tmpDir, "fresh.xml");
+            Expect(GraphicsPresetService.ApplyBaselineGraphicsXmlDefaults(freshXml), "XML-01 fresh baseline write succeeds");
+            var freshDoc = System.Xml.Linq.XDocument.Load(freshXml);
+            Expect(freshDoc.Root?.Element("drawGrass")?.Attribute("enabled")?.Value == "false" &&
+                   freshDoc.Root?.Element("cloudShadow")?.Attribute("enabled")?.Value == "false" &&
+                   freshDoc.Root?.Element("drawArrowTrails")?.Attribute("enabled")?.Value == "false" &&
+                   freshDoc.Root?.Element("bloomEnabled")?.Attribute("enabled")?.Value == "true" &&
+                   freshDoc.Root?.Element("enhancedWater")?.Attribute("enabled")?.Value == "true" &&
+                   freshDoc.Root?.Element("waterSetting")?.Attribute("value")?.Value == "2" &&
+                   freshDoc.Root?.Element("particleLevel")?.Attribute("value")?.Value == "2" &&
+                   freshDoc.Root?.Element("snow")?.Attribute("enabled")?.Value == "true" &&
+                   freshDoc.Root?.Element("gfxLevel")?.Attribute("value")?.Value == "5" &&
+                   freshDoc.Root?.Element("resolution")?.Attribute("format")?.Value == "X8R8G8B8" &&
+                   freshDoc.Root?.Elements().Count() == 27,
+                $"XML-01 fresh XML mismatch (count={freshDoc.Root?.Elements().Count()})");
+
+            // Case 2: Existing Ariangh-style XML gets baseline flags + X8R8G8B8 while keeping resolution/refresh/multiSamples
+            var existXml = Path.Combine(tmpDir, "existing.xml");
+            File.WriteAllText(existXml, """
+                <graphicssettings>
+                  <resolution width="1920" height="1080" format="R5G6B5" refreshRate="144" />
+                  <multiSamples value="3" />
+                  <drawGrass enabled="true" />
+                  <cloudShadow enabled="true" />
+                  <gfxLevel value="4" />
+                </graphicssettings>
+                """);
+            Expect(GraphicsPresetService.ApplyBaselineGraphicsXmlDefaults(existXml), "XML-02 migration succeeds");
+            var migDoc = System.Xml.Linq.XDocument.Load(existXml);
+            var res = migDoc.Root?.Element("resolution");
+            Expect(res?.Attribute("width")?.Value == "1920" &&
+                   res?.Attribute("height")?.Value == "1080" &&
+                   res?.Attribute("refreshRate")?.Value == "144" &&
+                   res?.Attribute("format")?.Value == "X8R8G8B8" &&
+                   migDoc.Root?.Element("multiSamples")?.Attribute("value")?.Value == "3" &&
+                   migDoc.Root?.Element("drawGrass")?.Attribute("enabled")?.Value == "false" &&
+                   migDoc.Root?.Element("cloudShadow")?.Attribute("enabled")?.Value == "false" &&
+                   migDoc.Root?.Element("gfxLevel")?.Attribute("value")?.Value == "5" &&
+                   migDoc.Root?.Element("snow")?.Attribute("enabled")?.Value == "true",
+                "XML-02 existing XML migration failed");
+            Expect(File.Exists(existXml + ".launcher_orig"), "XML-02 original backup preserved");
+
+            Console.WriteLine("[XML] Baseline GraphicsSettings.xml defaults & migration OK");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
+    }
+
     private static int Main()
     {
         TestLnch01UpdateSecurityChecks();
@@ -570,6 +723,8 @@ internal static class Program
         TestLnch16SanitizeJsonSecrets();
         TestLnch20InstallDirChangeRequiresVerify();
         TestVulkanProbeAndDxvkDiagnostics();
+        TestGameDiagnosticsService();
+        TestBaselineGraphicsXmlDefaults();
 
         if (_failed == 0)
         {

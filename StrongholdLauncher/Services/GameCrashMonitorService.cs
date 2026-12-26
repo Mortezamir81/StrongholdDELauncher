@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using StrongholdLauncher.Core.Models;
 
 namespace StrongholdLauncher.Services;
 
@@ -40,6 +41,8 @@ public sealed class GameCrashMonitorService
         public long LastFreezeLength { get; set; }
         public long LastEventLogRecordId { get; set; }
         public DateTime InitializedUtc { get; set; }
+        public string LastBaselineKey { get; set; } = string.Empty;
+        public string LastDiagAnomalyKey { get; set; } = string.Empty;
     }
 
     private sealed record FileSnap(bool Exists, DateTime LastWriteUtc, long Length, string Hash);
@@ -68,7 +71,14 @@ public sealed class GameCrashMonitorService
         };
     }
 
-    public void MonitorGameProcess(Process proc, string gameDir, string gameVersion, DateTime launchUtc)
+    public void MonitorGameProcess(
+        Process proc,
+        string gameDir,
+        string gameVersion,
+        DateTime launchUtc,
+        HardwareProfile? hw = null,
+        Func<CancellationToken, Task<ApiClient.DiagnosticsPolicyDto?>>? fetchPolicy = null,
+        string? username = null)
     {
         var preFreezeLen = GetFileLengthSafe(Path.Combine(gameDir, "freeze_report.log"));
         _ = Task.Run(async () =>
@@ -83,7 +93,7 @@ public sealed class GameCrashMonitorService
                 // Give OS / DXVK / sh2perf.asi / WER a moment to flush log files and event logs
                 await Task.Delay(700).ConfigureAwait(false);
 
-                AnalyzeAndReportSession(gameDir, gameVersion, launchUtc, exitCode, durationSec, preFreezeLen);
+                await AnalyzeAndReportSessionAsync(gameDir, gameVersion, launchUtc, exitCode, durationSec, preFreezeLen, hw, fetchPolicy, username).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -239,7 +249,9 @@ public sealed class GameCrashMonitorService
         });
     }
 
-    private void AnalyzeAndReportSession(string gameDir, string gameVersion, DateTime launchUtc, int exitCode, double durationSec, long preFreezeLen)
+    private async Task AnalyzeAndReportSessionAsync(
+        string gameDir, string gameVersion, DateTime launchUtc, int exitCode, double durationSec, long preFreezeLen,
+        HardwareProfile? hw, Func<CancellationToken, Task<ApiClient.DiagnosticsPolicyDto?>>? fetchPolicy, string? username)
     {
         var sh2Path = Path.Combine(gameDir, "sh2perf.log");
         var sh2P2Path = Path.Combine(gameDir, "sh2perf_p2.log");
@@ -273,7 +285,10 @@ public sealed class GameCrashMonitorService
 
         if (!shouldReport)
         {
-            // Clean exit — update watermarks silently and do NOT spam server
+            // Clean exit: strictly after game exits (and only if no other StrongholdLegends.exe instance is running),
+            // check dashboard Diagnostics Policy and silent anomaly detection. Zero network impact during gameplay/MP!
+            if (!IsGameRunning())
+                await TryReportSessionDiagnosticsAsync(gameDir, gameVersion, durationSec, sh2Updated, d3d9Updated, hw, fetchPolicy, username).ConfigureAwait(false);
             UpdateWatermarks(sh2Snap, sh2P2Snap, d3d9Snap, freezePath, freezeLen, maxRecId);
             return;
         }
@@ -361,6 +376,88 @@ public sealed class GameCrashMonitorService
             bypassDedup: true);
 
         UpdateWatermarks(sh2Snap, sh2P2Snap, d3d9Snap, freezePath, freezeLen, maxRecId);
+    }
+
+    internal static (bool Upload, bool TargetedByPolicy, string Reason) EvaluatePolicyUpload(
+        ApiClient.DiagnosticsPolicyDto? policy, string? username, string? deviceId, SessionDiagnosticReport report)
+    {
+        var eff = policy ?? new ApiClient.DiagnosticsPolicyDto { CollectAll = false, AutoAnomalies = true };
+        bool targeted = eff.CollectAll ||
+            (!string.IsNullOrWhiteSpace(username) && eff.CollectUsers.Any(u => string.Equals(u.Trim(), username.Trim(), StringComparison.OrdinalIgnoreCase))) ||
+            (!string.IsNullOrWhiteSpace(deviceId) && eff.CollectDevices.Any(d => string.Equals(d.Trim(), deviceId.Trim(), StringComparison.OrdinalIgnoreCase)));
+
+        if (targeted) return (true, true, eff.CollectAll ? "policy_all" : "policy_targeted");
+        if (eff.AutoAnomalies && report.Anomalies.Count > 0) return (true, false, "auto_anomaly");
+        return (false, false, "skipped");
+    }
+
+    private static async Task TryReportSessionDiagnosticsAsync(
+        string gameDir, string gameVersion, double durationSec, bool sh2Updated, bool d3d9Updated,
+        HardwareProfile? hw, Func<CancellationToken, Task<ApiClient.DiagnosticsPolicyDto?>>? fetchPolicy, string? username)
+    {
+        if (!sh2Updated && !d3d9Updated) return;
+        try
+        {
+            ApiClient.DiagnosticsPolicyDto? policy = null;
+            if (fetchPolicy != null)
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                try { policy = await fetchPolicy(cts.Token).ConfigureAwait(false); } catch { }
+            }
+
+            var report = GameDiagnosticsService.AnalyzeGameDir(gameDir);
+            var (shouldUpload, targetedByPolicy, reason) = EvaluatePolicyUpload(policy, username, TelemetryService.Instance.DeviceId, report);
+            if (!shouldUpload) return;
+
+            // Re-check right before queuing in case user launched another match while policy fetch ran
+            if (IsGameRunning()) return;
+
+            var verKey = $"{LauncherUpdater.CurrentVersion}|{gameVersion}";
+            if (targetedByPolicy)
+            {
+                var bundle = GameDiagnosticsService.BuildFullBundle(
+                    gameDir, hw, gameVersion, LauncherUpdater.CurrentVersion,
+                    reason: $"{reason} (duration={durationSec:0.0}s)",
+                    report: report);
+                TelemetryService.Instance.ReportEvent(
+                    source: "game",
+                    severity: report.Anomalies.Count > 0 ? "warning" : "info",
+                    category: "game_diagnostics_policy",
+                    errorType: report.Anomalies.Count > 0 ? $"POLICY_{report.Anomalies[0]}" : "POLICY_SESSION_LOG",
+                    message: report.Anomalies.Count > 0
+                        ? $"Policy session log captured with anomalies: {report.AnomalySignature} (dur={durationSec:0.0}s)."
+                        : $"Policy session log captured after game exit (dur={durationSec:0.0}s).",
+                    logBundle: bundle,
+                    sessionDurationSec: durationSec,
+                    bypassDedup: true);
+                return;
+            }
+
+            var state = LoadState();
+            var anomalyKey = $"{verKey}|{report.AnomalySignature}";
+            if (string.Equals(state.LastDiagAnomalyKey, anomalyKey, StringComparison.Ordinal)) return;
+
+            var first = report.Anomalies[0];
+            var aBundle = GameDiagnosticsService.BuildFullBundle(
+                gameDir, hw, gameVersion, LauncherUpdater.CurrentVersion,
+                reason: $"auto_anomaly:{report.AnomalySignature} (duration={durationSec:0.0}s)",
+                report: report);
+            TelemetryService.Instance.ReportEvent(
+                source: "game",
+                severity: "warning",
+                category: "game_diagnostics",
+                errorType: $"DIAG_{first}",
+                message: $"Session diagnostics flagged anomaly: {report.AnomalySignature} (dur={durationSec:0.0}s).",
+                logBundle: aBundle,
+                sessionDurationSec: durationSec,
+                bypassDedup: true);
+            state.LastDiagAnomalyKey = anomalyKey;
+            SaveState(state);
+        }
+        catch (Exception ex)
+        {
+            TelemetryService.Instance.LogLocalOnly("warning", "game", "diag_upload_error", "Session diagnostic capture failed", ex);
+        }
     }
 
     private static string BuildLogBundle(
@@ -676,7 +773,7 @@ public sealed class GameCrashMonitorService
         return (results, maxRec);
     }
 
-    private static bool IsGameRunning()
+    public static bool IsGameRunning()
     {
         try
         {

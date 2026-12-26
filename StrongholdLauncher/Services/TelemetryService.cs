@@ -64,7 +64,9 @@ public sealed class TelemetryService : IDisposable
     private Func<string?>? _getUsername;
     private Func<string>? _getGameVersion;
     private Func<string?>? _getSystemInfo;
+    private Func<bool>? _shouldPauseUploads;
     private string _deviceId = string.Empty;
+    public string DeviceId => _deviceId;
     private bool _enabled = true;
     private Task? _workerTask;
     private int _consecutiveFailures;
@@ -94,12 +96,14 @@ public sealed class TelemetryService : IDisposable
         ApiClient api,
         Func<string?> getUsername,
         Func<string> getGameVersion,
-        Func<string?> getSystemInfo)
+        Func<string?> getSystemInfo,
+        Func<bool>? shouldPauseUploads = null)
     {
         _api = api;
         _getUsername = getUsername;
         _getGameVersion = getGameVersion;
         _getSystemInfo = getSystemInfo;
+        _shouldPauseUploads = shouldPauseUploads;
         // Kick off an initial flush shortly after the API client is ready
         TriggerFlush(delayNow: false);
     }
@@ -451,7 +455,7 @@ public sealed class TelemetryService : IDisposable
         try
         {
             using var cts = new CancellationTokenSource(timeout);
-            Task.Run(() => FlushOnceAsync(cts.Token)).Wait(timeout);
+            Task.Run(() => FlushOnceAsync(cts.Token, ignorePause: true)).Wait(timeout);
         }
         catch { }
     }
@@ -465,7 +469,7 @@ public sealed class TelemetryService : IDisposable
         {
             try
             {
-                if (_api != null && DateTime.UtcNow >= _nextAllowedUploadUtc && HasPendingFiles())
+                if (_api != null && DateTime.UtcNow >= _nextAllowedUploadUtc && HasPendingFiles() && !IsUploadPaused())
                 {
                     await FlushOnceAsync(ct).ConfigureAwait(false);
                 }
@@ -491,10 +495,17 @@ public sealed class TelemetryService : IDisposable
         catch { return false; }
     }
 
-    public async Task FlushOnceAsync(CancellationToken ct)
+    private bool IsUploadPaused()
+    {
+        try { return _shouldPauseUploads?.Invoke() == true; }
+        catch { return false; }
+    }
+
+    public async Task FlushOnceAsync(CancellationToken ct, bool ignorePause = false)
     {
         var api = _api;
         if (api is null || !_enabled) return;
+        if (!ignorePause && IsUploadPaused()) return;
         if (!await _flushGate.WaitAsync(0, ct).ConfigureAwait(false)) return;
 
         try

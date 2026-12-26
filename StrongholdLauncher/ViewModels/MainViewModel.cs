@@ -390,6 +390,7 @@ public sealed partial class MainViewModel : ObservableObject
     public RelayCommand PauseDownloadCommand { get; }
     public AsyncRelayCommand VerifyRepairCommand { get; }
     public AsyncRelayCommand RebuildCachesCommand { get; }
+    public AsyncRelayCommand SendDiagnosticsCommand { get; }
     public AsyncRelayCommand ApplyLauncherUpdateCommand { get; }
     public RelayCommand DismissLauncherBannerCommand { get; }
     public RelayCommand ShowLauncherReleaseNotesCommand { get; }
@@ -513,7 +514,8 @@ public sealed partial class MainViewModel : ObservableObject
             _api,
             getUsername: () => _session?.Username,
             getGameVersion: () => string.IsNullOrWhiteSpace(Settings.InstalledGameVersion) ? (_isGameInstalled ? "installed_unknown" : "not_installed") : Settings.InstalledGameVersion,
-            getSystemInfo: () => _hwService.BuildDiagnosticReport(Hardware, string.Empty, Settings.InstalledGameVersion, LauncherUpdater.CurrentVersion));
+            getSystemInfo: () => _hwService.BuildDiagnosticReport(Hardware, string.Empty, Settings.InstalledGameVersion, LauncherUpdater.CurrentVersion),
+            shouldPauseUploads: GameCrashMonitorService.IsGameRunning);
         var primaryGpu = GraphicsPresetService.SelectBestGpu(Hardware);
         PrimaryGpuName = primaryGpu?.Name ?? "نامشخص";
         PrimaryGpuVram = primaryGpu != null ? $"{primaryGpu.VramDisplay} VRAM" : "نامشخص";
@@ -573,6 +575,7 @@ public sealed partial class MainViewModel : ObservableObject
         PauseDownloadCommand = new RelayCommand(PauseDownload, () => _isBusy);
         VerifyRepairCommand = new AsyncRelayCommand(VerifyAndRepairAsync, () => !_isBusy);
         RebuildCachesCommand = new AsyncRelayCommand(RebuildCachesAsync, () => !_isBusy && _isGameInstalled);
+        SendDiagnosticsCommand = new AsyncRelayCommand(SendDiagnosticsAsync);
         ApplyLauncherUpdateCommand = new AsyncRelayCommand(ApplyLauncherUpdateAsync, () => !_isApplyingLauncherUpdate);
         DismissLauncherBannerCommand = new RelayCommand(() => { _launcherBannerDismissed = true; OnPropertyChanged(nameof(ShowOptionalLauncherBanner)); }, () => !_isApplyingLauncherUpdate);
         ShowLauncherReleaseNotesCommand = new RelayCommand(OpenLauncherReleaseNotes);
@@ -1865,7 +1868,10 @@ public sealed partial class MainViewModel : ObservableObject
                 {
                     try { proc.ProcessorAffinity = (IntPtr)_activeDevAffinityMask; } catch { }
                 }
-                _gameCrashMonitor.MonitorGameProcess(proc, Settings.GameInstallDir, Settings.InstalledGameVersion, launchUtc);
+                _gameCrashMonitor.MonitorGameProcess(
+                    proc, Settings.GameInstallDir, Settings.InstalledGameVersion, launchUtc, Hardware,
+                    fetchPolicy: ct => _api.GetDiagnosticsPolicyAsync(ct),
+                    username: _session?.Username);
                 if (!isSim)
                 {
                     var effPreset = Settings.SelectedGraphicsPreset == GraphicsPresetId.Auto
@@ -2622,6 +2628,41 @@ public sealed partial class MainViewModel : ObservableObject
                 : "تنظیمات لانچر با موفقیت ذخیره شد.");
         if (serverChanged)
             _ = InitializeOnlineAsync();
+    }
+
+    private async Task SendDiagnosticsAsync()
+    {
+        try
+        {
+            SettingsSavedToast = "در حال جمع‌آوری و ارسال گزارش عیب‌یابی...";
+            var reportId = await Task.Run(() =>
+            {
+                var rep = GameDiagnosticsService.AnalyzeGameDir(Settings.GameInstallDir);
+                var bundle = GameDiagnosticsService.BuildFullBundle(
+                    Settings.GameInstallDir, Hardware, Settings.InstalledGameVersion, LauncherUpdater.CurrentVersion,
+                    reason: "manual_user_report", report: rep);
+                return TelemetryService.Instance.ReportEvent(
+                    source: "game",
+                    severity: rep.Anomalies.Count > 0 ? "warning" : "info",
+                    category: "user_diagnostics",
+                    errorType: rep.Anomalies.Count > 0 ? $"MANUAL_{rep.Anomalies[0]}" : "MANUAL_REPORT",
+                    message: rep.Anomalies.Count > 0
+                        ? $"Manual diagnostic report (anomalies: {rep.AnomalySignature})."
+                        : "Manual diagnostic report submitted from launcher Settings.",
+                    logBundle: bundle,
+                    bypassDedup: true);
+            });
+            TelemetryService.Instance.TriggerFlush(delayNow: false);
+            var shortId = string.IsNullOrEmpty(reportId) ? "" : $" ({reportId[..Math.Min(8, reportId.Length)]})";
+            SettingsSavedToast = string.IsNullOrEmpty(reportId)
+                ? "خطا در ثبت گزارش عیب‌یابی."
+                : $"گزارش عیب‌یابی ارسال شد{shortId}. ممنون!";
+        }
+        catch (Exception ex)
+        {
+            TelemetryService.Instance.LogLocalOnly("warning", "launcher", "manual_diag_error", "Failed manual diagnostic upload", ex);
+            SettingsSavedToast = $"خطا در ارسال گزارش: {ex.Message}";
+        }
     }
 
     private void SyncReplayRuntimeConfig()

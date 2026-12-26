@@ -32,6 +32,125 @@ public sealed record SimulatedSpecOption(
 /// </summary>
 public sealed class GraphicsPresetService
 {
+    public const int CurrentGraphicsXmlDefaultsVersion = 1;
+
+    private static readonly (string Element, string Attr, string Value)[] BaselineGraphicsXmlElements =
+    [
+        ("Ansiotropy", "value", "4"),
+        ("drawDistance", "value", "1.000000"),
+        ("nPatchLevel", "value", "0.000000"),
+        ("levelOfDetail", "value", "1.000000"),
+        ("modelDetail", "value", "2"),
+        ("textureDetail", "value", "1"),
+        ("drawGroundShadows", "enabled", "true"),
+        ("bloomEnabled", "enabled", "true"),
+        ("drawRealTimeShadows", "enabled", "true"),
+        ("drawReflections", "enabled", "true"),
+        ("drawArrowTrails", "enabled", "false"),
+        ("drawParticles", "enabled", "true"),
+        ("drawGrass", "enabled", "false"),
+        ("earlyCulling", "enabled", "false"),
+        ("enhancedWater", "enabled", "true"),
+        ("normalMaps", "enabled", "true"),
+        ("multipassShaders", "enabled", "false"),
+        ("settingsDialog", "enabled", "true"),
+        ("shaderVersion", "value", "3.0"),
+        ("gfxLevel", "value", "5"),
+        ("cloudShadow", "enabled", "false"),
+        ("particleLevel", "value", "2"),
+        ("snow", "enabled", "true"),
+        ("waterSetting", "value", "2"),
+        ("windowed", "enabled", "false"),
+    ];
+
+    public static bool ApplyBaselineGraphicsXmlDefaults(
+        string? xmlPathOverride = null,
+        HardwareProfile? monitorFallback = null,
+        DisplayMonitorInfo? targetMonitor = null,
+        int? refreshRateHz = null)
+    {
+        var xmlPath = xmlPathOverride ?? DefaultGraphicsXmlPath;
+        try
+        {
+            var dir = Path.GetDirectoryName(xmlPath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+            int monW = targetMonitor?.Width ?? (monitorFallback?.PrimaryMonitorWidth > 0 ? monitorFallback.PrimaryMonitorWidth : 1920);
+            int monH = targetMonitor?.Height ?? (monitorFallback?.PrimaryMonitorHeight > 0 ? monitorFallback.PrimaryMonitorHeight : 1080);
+            int monHz = targetMonitor?.RefreshHz ?? (monitorFallback?.PrimaryMonitorRefreshHz > 0 ? monitorFallback.PrimaryMonitorRefreshHz : 60);
+            int effectiveHz = (refreshRateHz.HasValue && refreshRateHz.Value >= 30) ? refreshRateHz.Value : monHz;
+
+            XDocument doc;
+            if (File.Exists(xmlPath))
+            {
+                var backup = xmlPath + ".launcher_orig";
+                if (!File.Exists(backup))
+                    File.Copy(xmlPath, backup, overwrite: false);
+                doc = XDocument.Load(xmlPath);
+            }
+            else
+            {
+                doc = CreateBaselineGraphicsXmlDocument(monW, monH, effectiveHz, multiSamples: 2);
+            }
+
+            var root = doc.Root;
+            if (root == null) return false;
+
+            var resEl = root.Element("resolution");
+            if (resEl == null)
+            {
+                root.AddFirst(new XElement("resolution",
+                    new XAttribute("width", monW),
+                    new XAttribute("height", monH),
+                    new XAttribute("format", "X8R8G8B8"),
+                    new XAttribute("refreshRate", effectiveHz)));
+            }
+            else
+            {
+                resEl.SetAttributeValue("format", "X8R8G8B8");
+            }
+
+            if (root.Element("multiSamples") == null)
+                root.Add(new XElement("multiSamples", new XAttribute("value", 2)));
+
+            foreach (var (elName, attrName, attrVal) in BaselineGraphicsXmlElements)
+            {
+                var el = root.Element(elName);
+                if (el == null)
+                    root.Add(new XElement(elName, new XAttribute(attrName, attrVal)));
+                else
+                    el.SetAttributeValue(attrName, attrVal);
+            }
+
+            var tmp = xmlPath + ".tmp";
+            doc.Save(tmp);
+            File.Move(tmp, xmlPath, overwrite: true);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            TelemetryService.Instance.LogLocalOnly("warning", "config", "graphics_xml_baseline_error",
+                $"Failed applying baseline GraphicsSettings.xml defaults at '{xmlPath}'", ex);
+            return false;
+        }
+    }
+
+    private static XDocument CreateBaselineGraphicsXmlDocument(int width, int height, int refreshHz, int multiSamples)
+    {
+        var root = new XElement("graphicssettings",
+            new XElement("resolution",
+                new XAttribute("width", width),
+                new XAttribute("height", height),
+                new XAttribute("format", "X8R8G8B8"),
+                new XAttribute("refreshRate", refreshHz)),
+            new XElement("multiSamples", new XAttribute("value", Math.Clamp(multiSamples, 0, 3))));
+
+        foreach (var (elName, attrName, attrVal) in BaselineGraphicsXmlElements)
+            root.Add(new XElement(elName, new XAttribute(attrName, attrVal)));
+
+        return new XDocument(root);
+    }
+
     public static readonly string DefaultGraphicsXmlPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
         "Stronghold Legends",
@@ -830,21 +949,7 @@ public sealed class GraphicsPresetService
             }
             else
             {
-                doc = new XDocument(new XElement("graphicssettings",
-                    new XElement("resolution", new XAttribute("width", monW), new XAttribute("height", monH), new XAttribute("format", "X8R8G8B8"), new XAttribute("refreshRate", effectiveHz)),
-                    new XElement("multiSamples", new XAttribute("value", Math.Clamp(p.MultiSamples, 0, 3))),
-                    new XElement("Ansiotropy", new XAttribute("value", 4)),
-                    new XElement("drawGroundShadows", new XAttribute("enabled", "true")),
-                    new XElement("bloomEnabled", new XAttribute("enabled", "true")),
-                    new XElement("drawRealTimeShadows", new XAttribute("enabled", "true")),
-                    new XElement("drawReflections", new XAttribute("enabled", "true")),
-                    new XElement("drawParticles", new XAttribute("enabled", "true")),
-                    new XElement("enhancedWater", new XAttribute("enabled", "true")),
-                    new XElement("normalMaps", new XAttribute("enabled", "true")),
-                    new XElement("shaderVersion", new XAttribute("value", "3.0")),
-                    new XElement("gfxLevel", new XAttribute("value", "5")),
-                    new XElement("windowed", new XAttribute("enabled", "false"))
-                ));
+                doc = CreateBaselineGraphicsXmlDocument(monW, monH, effectiveHz, p.MultiSamples);
             }
 
             var root = doc.Root;

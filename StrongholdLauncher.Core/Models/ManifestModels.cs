@@ -480,6 +480,8 @@ public sealed class LauncherSettings
     public bool GraphicsAutoAppliedOnce { get; set; } = false;
     public GraphicsProfileSettings? CustomGraphicsProfile { get; set; }
     public GraphicsRulesDto? CachedGraphicsRules { get; set; }
+    /// <summary>Version of the one-time baseline StrongholdLegends.GraphicsSettings.xml defaults applied by the launcher.</summary>
+    public int GraphicsXmlDefaultsVersion { get; set; } = 0;
 
     /// <summary>Display monitor device name (e.g. \\.\DISPLAY1). Empty = Windows primary monitor.</summary>
     public string SelectedMonitorDevice { get; set; } = string.Empty;

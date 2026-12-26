@@ -366,6 +366,7 @@ public sealed partial class MainViewModel
 
         InitDisplayOptionsFromSettings();
         RefreshHardwareRecommendation();
+        EnsureBaselineGraphicsXmlOnce();
         SyncDisplayConfigIfInstalled(syncResolution: false);
         _isDevSimActive = IsDevMode && GraphicsPresetService.HasDevBackup();
         if (_isDevSimActive)
@@ -545,6 +546,24 @@ public sealed partial class MainViewModel
         GraphicsReasonText = _hwRecommendation.ReasonFa;
         UpdateActiveDisplayBadge();
         UpdateGraphicsBadge();
+    }
+
+    private void EnsureBaselineGraphicsXmlOnce()
+    {
+        if (Settings.GraphicsXmlDefaultsVersion >= GraphicsPresetService.CurrentGraphicsXmlDefaultsVersion)
+            return;
+        if (GraphicsPresetService.HasDevBackup())
+            return;
+
+        var mon = ResolveActiveMonitor();
+        if (GraphicsPresetService.ApplyBaselineGraphicsXmlDefaults(
+                monitorFallback: Hardware,
+                targetMonitor: mon,
+                refreshRateHz: Settings.SelectedRefreshRate))
+        {
+            Settings.GraphicsXmlDefaultsVersion = GraphicsPresetService.CurrentGraphicsXmlDefaultsVersion;
+            try { _settingsStore.Save(Settings); } catch { }
+        }
     }
 
     private void AutoApplyGraphicsIfFirstTime()

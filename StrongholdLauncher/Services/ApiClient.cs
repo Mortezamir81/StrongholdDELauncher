@@ -277,6 +277,29 @@ public sealed class ApiClient : IDisposable
         }
     }
 
+    public sealed class DiagnosticsPolicyDto
+    {
+        public bool CollectAll { get; set; }
+        public List<string> CollectUsers { get; set; } = [];
+        public List<string> CollectDevices { get; set; } = [];
+        public bool AutoAnomalies { get; set; } = true;
+    }
+
+    public async Task<DiagnosticsPolicyDto?> GetDiagnosticsPolicyAsync(CancellationToken ct = default)
+    {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            return await Http.GetFromJsonAsync<DiagnosticsPolicyDto>(
+                $"{BaseUrl}/api/telemetry/diagnostics-policy", timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public async Task<bool> SendPerfReportAsync(object payload, CancellationToken ct = default)
     {
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
