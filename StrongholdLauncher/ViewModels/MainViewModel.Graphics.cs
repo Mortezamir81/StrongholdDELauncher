@@ -592,7 +592,14 @@ public sealed partial class MainViewModel
         {
             try
             {
-                _gfxService.ApplyToGameFiles(Settings.GameInstallDir, _hwRecommendation.Profile, monitorFallback: Hardware);
+                var mon = ResolveActiveMonitor();
+                _gfxService.ApplyToGameFiles(
+                    Settings.GameInstallDir,
+                    _hwRecommendation.Profile,
+                    monitorFallback: Hardware,
+                    monitorDevice: Settings.SelectedMonitorDevice,
+                    refreshRateHz: Settings.SelectedRefreshRate,
+                    targetMonitor: mon);
             }
             catch (Exception ex)
             {

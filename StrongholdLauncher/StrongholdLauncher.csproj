@@ -19,6 +19,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="StrongholdLauncher.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Resource Include="Resources\Fonts\*.ttf" />
     <Resource Include="Resources\hero_bg.jpg" />
     <Resource Include="Resources\app_icon.ico" />

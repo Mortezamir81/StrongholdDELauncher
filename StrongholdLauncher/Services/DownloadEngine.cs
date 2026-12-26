@@ -60,6 +60,21 @@ public sealed class DownloadEngine
     public static string GetStatePath(string installDir)
         => Path.Combine(installDir, ".launcher_staging", "download-state.json");
 
+    public static void ClearResumeState(string installDir)
+    {
+        lock (StateFileLock)
+        {
+            try
+            {
+                var p = GetStatePath(installDir);
+                if (File.Exists(p)) File.Delete(p);
+                var tmp = p + ".tmp";
+                if (File.Exists(tmp)) File.Delete(tmp);
+            }
+            catch { }
+        }
+    }
+
     public static DownloadResumeState? LoadResumeState(string installDir)
     {
         try
@@ -423,6 +438,7 @@ public sealed class DownloadEngine
         // Clamp concurrency cleanly (1..16); default 8 saturates keep-alive / HTTP/2 without thrashing
         var workers = Math.Clamp(maxConcurrency, 1, 16);
         var fallbackGroups = new ConcurrentBag<ObjectGroup>();
+        var bwLimiter = new SharedBandwidthLimiter(bandwidthLimitBps);
 
         long packedUniqueCount = packJobs.Sum(p => p.Items.Count);
         long packedBytes = packJobs.Sum(p => p.NeededBytes);
@@ -483,7 +499,7 @@ public sealed class DownloadEngine
                             {
                                 var url = _api.BuildPackUrl(gameId, pj.Pack.File);
                                 meta = await DownloadFileWithResumeAsync(
-                                    url, pj.Pack.File, partPath, pj.Pack.Size, bandwidthLimitBps,
+                                    url, pj.Pack.File, partPath, pj.Pack.Size, bwLimiter,
                                     OnPackRawBytes, log, () => Interlocked.Increment(ref totalRetries), token).ConfigureAwait(false);
                                 dlSw.Stop();
                             }
@@ -550,7 +566,7 @@ public sealed class DownloadEngine
                         var largeGrp = task.LooseLarge!;
                         var largeSw = System.Diagnostics.Stopwatch.StartNew();
                         var lMeta = await DownloadAndExtractLargeGroupAsync(
-                            gameId, stagingDir, installDir, largeGrp, bandwidthLimitBps,
+                            gameId, stagingDir, installDir, largeGrp, bwLimiter,
                             EnsureParentDir, d => ReportProgress(largeGrp.Representative.Path, d),
                             onAntivirusBlocked, log, () => Interlocked.Increment(ref totalRetries), token).ConfigureAwait(false);
                         largeSw.Stop();
@@ -612,7 +628,7 @@ public sealed class DownloadEngine
                         async (grp, token) =>
                         {
                             var lMeta = await DownloadAndExtractLargeGroupAsync(
-                                gameId, stagingDir, installDir, grp, bandwidthLimitBps,
+                                gameId, stagingDir, installDir, grp, bwLimiter,
                                 EnsureParentDir, d => ReportProgress(grp.Representative.Path, d),
                                 onAntivirusBlocked, log, () => Interlocked.Increment(ref totalRetries), token).ConfigureAwait(false);
                             Interlocked.Add(ref totalPhase2NetBytes, lMeta.NetBytes);
@@ -731,7 +747,7 @@ public sealed class DownloadEngine
         string stagingDir,
         string installDir,
         ObjectGroup grp,
-        long bandwidthLimitBps,
+        SharedBandwidthLimiter bwLimiter,
         Action<string> ensureParentDir,
         Action<long> onBytes,
         Action<string>? onAntivirusBlocked,
@@ -749,7 +765,7 @@ public sealed class DownloadEngine
         var url = _api.BuildObjectUrl(gameId, rep.ObjectPath);
 
         var meta = await DownloadFileWithResumeAsync(
-            url, rep.Path, partPath, grp.ObjLen, bandwidthLimitBps, onBytes, log, onRetry, ct).ConfigureAwait(false);
+            url, rep.Path, partPath, grp.ObjLen, bwLimiter, onBytes, log, onRetry, ct).ConfigureAwait(false);
 
         try
         {
@@ -1071,7 +1087,7 @@ public sealed class DownloadEngine
         string displayName,
         string partPath,
         long expectedLen,
-        long bandwidthLimitBps,
+        SharedBandwidthLimiter bwLimiter,
         Action<long> onBytes,
         DownloadTelemetryLog log,
         Action onRetry,
@@ -1134,8 +1150,6 @@ public sealed class DownloadEngine
 
                 var buf = new byte[128 * 1024];
                 int read;
-                var rateTimer = DateTime.UtcNow;
-                long windowBytes = 0;
                 while (true)
                 {
                     stallCts.CancelAfter(ReadStallTimeout);
@@ -1147,15 +1161,9 @@ public sealed class DownloadEngine
                     totalNetBytes += read;
                     onBytes(read);
 
-                    if (bandwidthLimitBps > 0)
-                    {
-                        windowBytes += read;
-                        var expectedSec = (double)windowBytes / bandwidthLimitBps;
-                        var actualSec = (DateTime.UtcNow - rateTimer).TotalSeconds;
-                        if (expectedSec > actualSec)
-                            await Task.Delay(TimeSpan.FromSeconds(expectedSec - actualSec), ct).ConfigureAwait(false);
-                        if (actualSec > 1.0) { rateTimer = DateTime.UtcNow; windowBytes = 0; }
-                    }
+                    var wait = bwLimiter.ReserveDelay(read);
+                    if (wait > TimeSpan.Zero)
+                        await Task.Delay(wait, ct).ConfigureAwait(false);
                 }
 
                 await fs.FlushAsync(ct).ConfigureAwait(false);
@@ -1211,5 +1219,42 @@ public sealed class DownloadEngine
         var msg = ex.Message;
         return msg.Contains("virus", StringComparison.OrdinalIgnoreCase) ||
                msg.Contains("unwanted software", StringComparison.OrdinalIgnoreCase);
+    }
+}
+
+/// <summary>
+/// Thread-safe global bandwidth pacer shared across all concurrent download workers
+/// so total throughput respects the configured cap instead of multiplying by worker count.
+/// </summary>
+internal sealed class SharedBandwidthLimiter
+{
+    private readonly long _bytesPerSec;
+    private readonly Func<long> _clockTicks;
+    private readonly long _tickFreq;
+    private readonly object _lock = new();
+    private long _nextAllowedTicks;
+
+    public SharedBandwidthLimiter(long bytesPerSec, Func<long>? clockTicks = null, long? tickFrequency = null)
+    {
+        _bytesPerSec = bytesPerSec;
+        _clockTicks = clockTicks ?? System.Diagnostics.Stopwatch.GetTimestamp;
+        _tickFreq = tickFrequency ?? System.Diagnostics.Stopwatch.Frequency;
+    }
+
+    public TimeSpan ReserveDelay(int bytes)
+    {
+        if (_bytesPerSec <= 0 || bytes <= 0 || _tickFreq <= 0)
+            return TimeSpan.Zero;
+
+        long waitTicks;
+        lock (_lock)
+        {
+            long now = _clockTicks();
+            long start = now > _nextAllowedTicks ? now : _nextAllowedTicks;
+            long deltaTicks = (long)Math.Ceiling((double)bytes * _tickFreq / _bytesPerSec);
+            _nextAllowedTicks = start + deltaTicks;
+            waitTicks = start - now;
+        }
+        return waitTicks <= 0 ? TimeSpan.Zero : TimeSpan.FromTicks((long)((double)waitTicks * TimeSpan.TicksPerSecond / _tickFreq));
     }
 }

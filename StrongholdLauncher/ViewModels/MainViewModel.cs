@@ -562,7 +562,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         // Wire commands
         PrimaryActionCommand = new AsyncRelayCommand(OnPrimaryActionAsync);
-        PlayWithoutUpdateCommand = new AsyncRelayCommand(async () => { await LaunchGameAsync(); }, () => !_isBusy && _isGameInstalled && !_hasMandatoryGameUpdate && !ShowMandatoryLauncherModal);
+        PlayWithoutUpdateCommand = new AsyncRelayCommand(async () => { await LaunchGameAsync(); }, () => !_isBusy && _isGameInstalled && !_hasMandatoryGameUpdate && !Settings.NeedsGameVerify && !ShowMandatoryLauncherModal);
         PauseDownloadCommand = new RelayCommand(PauseDownload, () => _isBusy);
         VerifyRepairCommand = new AsyncRelayCommand(VerifyAndRepairAsync, () => !_isBusy);
         RebuildCachesCommand = new AsyncRelayCommand(RebuildCachesAsync, () => !_isBusy && _isGameInstalled);
@@ -1292,14 +1292,25 @@ public sealed partial class MainViewModel : ObservableObject
         UpdateInstallDiskSpace();
         if (!InstallModalHasEnoughSpace) return;
 
-        Settings.GameInstallDir = InstallModalPath.Trim();
+        var newInstallDir = InstallModalPath.Trim();
+        var installDirChanged = DidInstallDirChange(Settings.GameInstallDir, newInstallDir);
+        Settings.GameInstallDir = newInstallDir;
+        if (installDirChanged)
+        {
+            Settings.InstalledGameVersion = string.Empty;
+            Settings.NeedsGameVerify = true;
+            _hasGameUpdate = false;
+            HasMandatoryGameUpdate = false;
+            GameUpdateNotice = "";
+            _hasResumableDownload = false;
+        }
         Settings.AutoBuildCachesAfterUpdate = true;
         SettingInstallDir = Settings.GameInstallDir;
         SettingAutoCache = true;
         _settingsStore.Save(Settings);
 
         IsInstallModalOpen = false;
-        await StartDownloadOrUpdateAsync(forceVerifyAll: false);
+        await StartDownloadOrUpdateAsync(forceVerifyAll: installDirChanged);
     }
 
     // --- Auth actions ---
@@ -1451,9 +1462,7 @@ public sealed partial class MainViewModel : ObservableObject
             ProgressBytesText = "";
         }
         OnPropertyChanged(nameof(ShowProgressBar));
-        InstalledVersionText = _isGameInstalled
-            ? (string.IsNullOrWhiteSpace(Settings.InstalledGameVersion) ? "نصب‌شده" : $"v{Settings.InstalledGameVersion}")
-            : "نصب نشده";
+        InstalledVersionText = ResolveInstalledVersionText(_isGameInstalled, Settings.NeedsGameVerify, Settings.InstalledGameVersion);
 
         // Always use the launcher's embedded hero image (or remote content.json URL if configured)
         // so the launcher never locks files inside the game folder or blocks deletion/updates.
@@ -1468,14 +1477,62 @@ public sealed partial class MainViewModel : ObservableObject
            value.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
            value.StartsWith("http://", StringComparison.OrdinalIgnoreCase);
 
+    internal static string NormalizeInstallDir(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return string.Empty;
+        var trimmed = path.Trim();
+        try { trimmed = Path.GetFullPath(trimmed); } catch { }
+        return trimmed.TrimEnd('\\', '/');
+    }
+
+    internal static bool DidInstallDirChange(string? oldDir, string? newDir)
+        => !string.Equals(NormalizeInstallDir(oldDir), NormalizeInstallDir(newDir), StringComparison.OrdinalIgnoreCase);
+
+    internal static bool CanDirectLaunch(bool isGameInstalled, bool hasGameUpdate, bool hasResumableDownload, bool needsGameVerify)
+        => isGameInstalled && !hasGameUpdate && !hasResumableDownload && !needsGameVerify;
+
+    internal static string ResolveInstalledVersionText(bool isGameInstalled, bool needsGameVerify, string? installedGameVersion)
+    {
+        if (!isGameInstalled) return "نصب نشده";
+        if (needsGameVerify) return "نیاز به بررسی";
+        return string.IsNullOrWhiteSpace(installedGameVersion) ? "نصب‌شده" : $"v{installedGameVersion}";
+    }
+
+    internal static string ResolvePrimaryActionLabel(
+        bool isBusy,
+        bool hasResumableDownload,
+        bool isGameInstalled,
+        bool needsGameVerify,
+        bool hasMandatoryGameUpdate,
+        bool hasGameUpdate)
+    {
+        if (isBusy) return "در حال انجام...";
+        if (hasResumableDownload) return "ادامه دانلود";
+        if (!isGameInstalled) return "دانلود و نصب بازی";
+        if (needsGameVerify) return "بررسی فایل‌های بازی";
+        if (hasMandatoryGameUpdate) return "آپدیت اجباری بازی";
+        if (hasGameUpdate) return "به‌روزرسانی بازی";
+        return "شروع بازی";
+    }
+
+    internal static void ResetUpdateAndVerifyState(
+        LauncherSettings settings,
+        out bool hasGameUpdate,
+        out bool hasMandatoryGameUpdate,
+        out string gameUpdateNotice,
+        out bool hasResumableDownload)
+    {
+        settings.NeedsGameVerify = false;
+        hasGameUpdate = false;
+        hasMandatoryGameUpdate = false;
+        gameUpdateNotice = "";
+        hasResumableDownload = false;
+    }
+
     private void UpdatePrimaryButtonLabel()
     {
-        if (_isBusy) PrimaryActionLabel = "در حال انجام...";
-        else if (_hasResumableDownload) PrimaryActionLabel = "ادامه دانلود";
-        else if (!_isGameInstalled) PrimaryActionLabel = "دانلود و نصب بازی";
-        else if (_hasMandatoryGameUpdate) PrimaryActionLabel = "آپدیت اجباری بازی";
-        else if (_hasGameUpdate) PrimaryActionLabel = "به‌روزرسانی بازی";
-        else PrimaryActionLabel = "شروع بازی";
+        PrimaryActionLabel = ResolvePrimaryActionLabel(
+            _isBusy, _hasResumableDownload, _isGameInstalled, Settings.NeedsGameVerify, _hasMandatoryGameUpdate, _hasGameUpdate);
         OnPropertyChanged(nameof(HasOptionalGameUpdate));
         OnPropertyChanged(nameof(HasAnyGameUpdateNotice));
     }
@@ -1539,12 +1596,16 @@ public sealed partial class MainViewModel : ObservableObject
                         ex is InvalidDataException ? "error" : "warning",
                         "Failed to fetch or verify game manifest on startup",
                         skipIfTransientOffline: true);
-                    StatusMessage = _isGameInstalled ? "حالت آفلاین — بازی آماده اجراست." : CleanNetworkError(ex.Message);
+                    StatusMessage = _isGameInstalled
+                        ? (Settings.NeedsGameVerify ? "حالت آفلاین — برای اجرای مسیر جدید، بررسی فایل‌ها لازم است." : "حالت آفلاین — بازی آماده اجراست.")
+                        : CleanNetworkError(ex.Message);
                 }
             }
             else if (!IsServerOnline)
             {
-                StatusMessage = _isGameInstalled ? "حالت آفلاین — بازی آماده اجراست." : "سرور در دسترس نیست (حالت آفلاین).";
+                StatusMessage = _isGameInstalled
+                    ? (Settings.NeedsGameVerify ? "حالت آفلاین — برای اجرای مسیر جدید، بررسی فایل‌ها لازم است." : "حالت آفلاین — بازی آماده اجراست.")
+                    : "سرور در دسترس نیست (حالت آفلاین).";
             }
             if (IsServerOnline) ResetLivePulseBaseline(initialPulse);
             if (!IsDevSimActive && Directory.Exists(Settings.GameInstallDir))
@@ -1565,7 +1626,9 @@ public sealed partial class MainViewModel : ObservableObject
         {
             TelemetryService.Instance.ReportException(ex, "launcher", "init_online_error", "warning", "InitializeOnlineAsync failed", skipIfTransientOffline: true);
             IsServerOnline = false;
-            StatusMessage = _isGameInstalled ? "حالت آفلاین — بازی آماده اجراست." : CleanNetworkError(ex.Message);
+            StatusMessage = _isGameInstalled
+                ? (Settings.NeedsGameVerify ? "حالت آفلاین — برای اجرای مسیر جدید، بررسی فایل‌ها لازم است." : "حالت آفلاین — بازی آماده اجراست.")
+                : CleanNetworkError(ex.Message);
         }
         UpdatePrimaryButtonLabel();
     }
@@ -1603,7 +1666,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         _remoteManifest = manifest;
         LatestVersionText = $"v{manifest.Version}";
-        _hasGameUpdate = _isGameInstalled && manifest.Version != Settings.InstalledGameVersion;
+        _hasGameUpdate = _isGameInstalled && !Settings.NeedsGameVerify && manifest.Version != Settings.InstalledGameVersion;
         bool isForcedGame = false;
         if (_hasGameUpdate)
         {
@@ -1622,9 +1685,11 @@ public sealed partial class MainViewModel : ObservableObject
                 ? $"آپدیت اجباری v{manifest.Version} — برای ادامه بازی باید این نسخه نصب شود."
                 : $"آپدیت اختیاری v{manifest.Version} در دسترس است — می‌توانید آپدیت کنید یا مستقیم بازی را اجرا نمایید.");
         IsServerOnline = true;
-        StatusMessage = _hasGameUpdate
-            ? (isForcedGame ? $"آپدیت اجباری v{manifest.Version} لازم است!" : $"آپدیت اختیاری v{manifest.Version} در دسترس است.")
-            : (_isGameInstalled ? "بازی آماده اجراست." : $"نسخه v{manifest.Version} آماده دانلود و نصب است.");
+        StatusMessage = Settings.NeedsGameVerify && _isGameInstalled
+            ? "مسیر بازی تغییر کرده — برای اجرا ابتدا فایل‌ها بررسی می‌شوند."
+            : (_hasGameUpdate
+                ? (isForcedGame ? $"آپدیت اجباری v{manifest.Version} لازم است!" : $"آپدیت اختیاری v{manifest.Version} در دسترس است.")
+                : (_isGameInstalled ? "بازی آماده اجراست." : $"نسخه v{manifest.Version} آماده دانلود و نصب است."));
     }
 
     private void ApplyContent(GameContentDto c)
@@ -1702,7 +1767,7 @@ public sealed partial class MainViewModel : ObservableObject
     private async Task OnPrimaryActionAsync()
     {
         if (ShowMandatoryLauncherModal) return;
-        if (_isGameInstalled && !_hasGameUpdate && !_hasResumableDownload)
+        if (CanDirectLaunch(_isGameInstalled, _hasGameUpdate, _hasResumableDownload, Settings.NeedsGameVerify))
         {
             await LaunchGameAsync();
             return;
@@ -1712,7 +1777,7 @@ public sealed partial class MainViewModel : ObservableObject
             OpenInstallModal();
             return;
         }
-        await StartDownloadOrUpdateAsync(forceVerifyAll: false);
+        await StartDownloadOrUpdateAsync(forceVerifyAll: Settings.NeedsGameVerify);
     }
 
     private async Task<bool> LaunchGameAsync()
@@ -1721,6 +1786,11 @@ public sealed partial class MainViewModel : ObservableObject
         if (_hasMandatoryGameUpdate)
         {
             StatusMessage = "برای اجرای بازی ابتدا باید آپدیت اجباری را نصب کنید.";
+            return false;
+        }
+        if (Settings.NeedsGameVerify)
+        {
+            StatusMessage = "مسیر بازی تغییر کرده است — ابتدا فایل‌های بازی را بررسی کنید.";
             return false;
         }
         var exePath = Path.Combine(Settings.GameInstallDir, "StrongholdLegends.exe");
@@ -1877,8 +1947,14 @@ public sealed partial class MainViewModel : ObservableObject
             if (missing.Count == 0)
             {
                 Settings.InstalledGameVersion = manifest.Version;
+                ResetUpdateAndVerifyState(Settings, out _hasGameUpdate, out var clearedMandatory, out var clearedNotice, out _hasResumableDownload);
+                HasMandatoryGameUpdate = clearedMandatory;
+                GameUpdateNotice = clearedNotice;
                 _settingsStore.Save(Settings);
-                _hasGameUpdate = false;
+                DownloadEngine.ClearResumeState(installDir);
+                OnPropertyChanged(nameof(ShowProgressBar));
+                var effTierOk = _hwService.ResolveEffectiveTier(Settings.SelectedCpuTier, Hardware);
+                GameConfigService.ApplyCpuVariantIfPresent(installDir, effTierOk);
                 ProgressPercent = 100;
                 StatusMessage = "تمام فایل‌های بازی سالم و به‌روز هستند!";
                 var needsUiCache = !File.Exists(Path.Combine(installDir, "uicache", "fastindex.dat"));
@@ -1896,11 +1972,10 @@ public sealed partial class MainViewModel : ObservableObject
                     progress, path => { lock (blockedFiles) blockedFiles.Add(path); }, ct), ct);
 
             Settings.InstalledGameVersion = manifest.Version;
+            ResetUpdateAndVerifyState(Settings, out _hasGameUpdate, out var clearedMandatoryAfter, out var clearedNoticeAfter, out _hasResumableDownload);
+            HasMandatoryGameUpdate = clearedMandatoryAfter;
+            GameUpdateNotice = clearedNoticeAfter;
             _settingsStore.Save(Settings);
-            _hasGameUpdate = false;
-            HasMandatoryGameUpdate = false;
-            GameUpdateNotice = "";
-            _hasResumableDownload = false;
             OnPropertyChanged(nameof(ShowProgressBar));
 
             // Immediately activate the CPU-optimal sh2perf.asi variant (SSE2 / AVX2 / AVX-512) after install/update
@@ -2382,7 +2457,18 @@ public sealed partial class MainViewModel : ObservableObject
             ? "http://localhost:10507"
             : SettingLocalServerUrl.Trim().TrimEnd('/');
 #endif
-        Settings.GameInstallDir = SettingInstallDir.Trim();
+        var newInstallDir = SettingInstallDir.Trim();
+        var installDirChanged = DidInstallDirChange(Settings.GameInstallDir, newInstallDir);
+        Settings.GameInstallDir = newInstallDir;
+        if (installDirChanged)
+        {
+            Settings.InstalledGameVersion = string.Empty;
+            Settings.NeedsGameVerify = true;
+            _hasGameUpdate = false;
+            HasMandatoryGameUpdate = false;
+            GameUpdateNotice = "";
+            _hasResumableDownload = false;
+        }
         Settings.MaxConcurrentDownloads = Math.Clamp(SettingConcurrency, 1, 16);
         Settings.BandwidthLimitBytesPerSec = Math.Max(0, SettingBandwidthMbps) * 1024L * 1024L;
         Settings.AutoBuildCachesAfterUpdate = true;
@@ -2404,9 +2490,11 @@ public sealed partial class MainViewModel : ObservableObject
 
         RefreshLocalGameState();
         var serverChanged = !string.Equals(oldEffectiveUrl, _api.BaseUrl, StringComparison.OrdinalIgnoreCase);
-        SettingsSavedToast = serverChanged
-            ? $"تنظیمات ذخیره شد — در حال اتصال به {_api.BaseUrl}..."
-            : "تنظیمات لانچر با موفقیت ذخیره شد.";
+        SettingsSavedToast = installDirChanged
+            ? "مسیر بازی تغییر کرد — پیش از اجرا، فایل‌های بازی بررسی می‌شوند."
+            : (serverChanged
+                ? $"تنظیمات ذخیره شد — در حال اتصال به {_api.BaseUrl}..."
+                : "تنظیمات لانچر با موفقیت ذخیره شد.");
         if (serverChanged)
             _ = InitializeOnlineAsync();
     }

@@ -413,6 +413,8 @@ public sealed class LauncherSettings
     public string LocalServerBaseUrl { get; set; } = "http://localhost:10507";
     public string GameInstallDir { get; set; } = string.Empty;
     public string InstalledGameVersion { get; set; } = string.Empty;
+    /// <summary>True after the user changes GameInstallDir until files in the new folder are verified.</summary>
+    public bool NeedsGameVerify { get; set; } = false;
     public int MaxConcurrentDownloads { get; set; } = 8;
     public long BandwidthLimitBytesPerSec { get; set; } = 0; // 0 = unlimited
     public CpuTier SelectedCpuTier { get; set; } = CpuTier.Auto;

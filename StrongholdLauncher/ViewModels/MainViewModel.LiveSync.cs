@@ -146,7 +146,6 @@ public sealed partial class MainViewModel
             if (result.NotModified)
                 return;
 
-            _lastPulseETag = result.ETag;
             var p = result.Pulse;
             if (p == null) return;
 
@@ -158,32 +157,43 @@ public sealed partial class MainViewModel
             bool contentChanged = !string.Equals(_lastContentStamp, p.ContentStamp, StringComparison.Ordinal);
             bool annChanged = !string.Equals(_lastAnnouncementsStamp, p.AnnouncementsStamp, StringComparison.Ordinal);
 
-            _lastLauncherStamp = p.LauncherStamp;
-            _lastGameManifestStamp = p.GameManifestStamp;
-            _lastContentStamp = p.ContentStamp;
-            _lastAnnouncementsStamp = p.AnnouncementsStamp;
+            var currentStamps = new LivePulseStamps(
+                _lastPulseETag, _lastLauncherStamp, _lastGameManifestStamp, _lastContentStamp, _lastAnnouncementsStamp);
+            var incomingStamps = new LivePulseStamps(
+                result.ETag, p.LauncherStamp, p.GameManifestStamp, p.ContentStamp, p.AnnouncementsStamp);
 
             // On the very first pulse right after InitializeOnlineAsync succeeded, only record the baseline
             // unless we were previously offline and need to catch up.
             if (isFirstPulse && !wasOffline)
+            {
+                ApplyMergedPulseStamps(MergePulseStamps(currentStamps, incomingStamps, true, true, true, true));
                 return;
+            }
 
-            var tasks = new List<Task>();
+            bool needAnn = annChanged || wasOffline;
+            bool needLauncher = launcherChanged || wasOffline;
+            bool needGame = gameChanged || wasOffline;
+            bool needContent = contentChanged || wasOffline;
 
-            if (annChanged || wasOffline)
-                tasks.Add(RefreshAnnouncementsSilentAsync());
+            Task<bool>? annTask = needAnn ? RefreshAnnouncementsSilentAsync() : null;
+            Task<bool>? launcherTask = (needLauncher && !_isApplyingLauncherUpdate) ? RefreshLauncherUpdateLiveAsync() : null;
+            Task<bool>? gameTask = (needGame && !_isBusy) ? RefreshGameManifestLiveAsync() : null;
+            Task<bool>? contentTask = needContent ? RefreshContentLiveAsync() : null;
 
-            if ((launcherChanged || wasOffline) && !_isApplyingLauncherUpdate)
-                tasks.Add(RefreshLauncherUpdateLiveAsync());
+            var pending = new List<Task>();
+            if (annTask != null) pending.Add(annTask);
+            if (launcherTask != null) pending.Add(launcherTask);
+            if (gameTask != null) pending.Add(gameTask);
+            if (contentTask != null) pending.Add(contentTask);
+            if (pending.Count > 0)
+                await Task.WhenAll(pending);
 
-            if ((gameChanged || wasOffline) && !_isBusy)
-                tasks.Add(RefreshGameManifestLiveAsync());
+            bool annHandled = !needAnn || (annTask?.Result ?? false);
+            bool launcherHandled = !needLauncher || (launcherTask?.Result ?? false);
+            bool gameHandled = !needGame || (gameTask?.Result ?? false);
+            bool contentHandled = !needContent || (contentTask?.Result ?? false);
 
-            if (contentChanged || wasOffline)
-                tasks.Add(RefreshContentLiveAsync());
-
-            if (tasks.Count > 0)
-                await Task.WhenAll(tasks);
+            ApplyMergedPulseStamps(MergePulseStamps(currentStamps, incomingStamps, launcherHandled, gameHandled, contentHandled, annHandled));
         }
         catch
         {
@@ -198,39 +208,77 @@ public sealed partial class MainViewModel
         }
     }
 
-    private async Task RefreshAnnouncementsSilentAsync()
+    internal readonly record struct LivePulseStamps(
+        string? ETag,
+        string? Launcher,
+        string? GameManifest,
+        string? Content,
+        string? Announcements);
+
+    internal static LivePulseStamps MergePulseStamps(
+        LivePulseStamps current,
+        LivePulseStamps incoming,
+        bool launcherHandled,
+        bool gameHandled,
+        bool contentHandled,
+        bool annHandled)
+    {
+        bool allHandled = launcherHandled && gameHandled && contentHandled && annHandled;
+        return new LivePulseStamps(
+            ETag: allHandled ? incoming.ETag : current.ETag,
+            Launcher: launcherHandled ? incoming.Launcher : current.Launcher,
+            GameManifest: gameHandled ? incoming.GameManifest : current.GameManifest,
+            Content: contentHandled ? incoming.Content : current.Content,
+            Announcements: annHandled ? incoming.Announcements : current.Announcements);
+    }
+
+    private void ApplyMergedPulseStamps(LivePulseStamps merged)
+    {
+        _lastPulseETag = merged.ETag;
+        _lastLauncherStamp = merged.Launcher;
+        _lastGameManifestStamp = merged.GameManifest;
+        _lastContentStamp = merged.Content;
+        _lastAnnouncementsStamp = merged.Announcements;
+    }
+
+    private async Task<bool> RefreshAnnouncementsSilentAsync()
     {
         var items = await _api.GetAnnouncementsAsync(30);
-        if (items != null)
-        {
-            _announcementsLoadedOnce = true;
-            ApplyAnnouncements(items);
-        }
+        if (items == null) return false;
+        _announcementsLoadedOnce = true;
+        ApplyAnnouncements(items);
+        return true;
     }
 
-    private async Task RefreshLauncherUpdateLiveAsync()
+    private async Task<bool> RefreshLauncherUpdateLiveAsync()
     {
         var upd = await _launcherUpdater.CheckAsync();
-        if (upd != null) ApplyLauncherUpdateInfo(upd);
+        if (upd == null) return false;
+        ApplyLauncherUpdateInfo(upd);
+        return true;
     }
 
-    private async Task RefreshGameManifestLiveAsync()
+    private async Task<bool> RefreshGameManifestLiveAsync()
     {
         try
         {
             var (manifest, _) = await _api.GetSignedManifestAsync(GameId);
             ApplyGameManifest(manifest);
             UpdatePrimaryButtonLabel();
+            return true;
         }
         catch (Exception ex)
         {
             TelemetryService.Instance.LogLocalOnly("warning", "launcher", "live_manifest_refresh_error", "Live manifest refresh failed", ex);
+            return false;
         }
     }
 
-    private async Task RefreshContentLiveAsync()
+    private async Task<bool> RefreshContentLiveAsync()
     {
         var content = await _api.GetContentAsync(GameId);
-        if (content != null) ApplyContent(content);
+        if (content == null) return false;
+        ApplyContent(content);
+        return true;
     }
 }

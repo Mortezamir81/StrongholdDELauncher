@@ -38,7 +38,21 @@ public sealed class TelemetryService : IDisposable
 
     private static readonly JsonSerializerOptions JsonPretty = new() { WriteIndented = false };
     private static readonly Regex BearerRx = new(@"Bearer\s+[A-Za-z0-9\-_=./+]{8,}", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex SecretKvRx = new(@"(?i)(password|passwd|pwd|token|relay_key|authorization|secret)\s*([:=])\s*(""[^""]*""|'[^']*'|[^\s&,;\r\n]+)", RegexOptions.Compiled);
+    private static readonly Regex SecretKvRx = new(@"(?i)([""']?(?:password|passwd|pwd|token|relay_key|authorization|secret)[""']?)\s*([:=])\s*(""(?:\\.|[^""\\])*""|'(?:\\.|[^'\\])*'|[^\s&,;}\]\r\n]+)", RegexOptions.Compiled);
+
+    internal enum TelemetryBatchFailureAction
+    {
+        Backoff,
+        DropSingle,
+        IsolateBatch
+    }
+
+    internal static TelemetryBatchFailureAction ClassifyBatchFailure(int statusCode, int batchCount)
+    {
+        if (statusCode == 400)
+            return batchCount == 1 ? TelemetryBatchFailureAction.DropSingle : TelemetryBatchFailureAction.IsolateBatch;
+        return TelemetryBatchFailureAction.Backoff;
+    }
 
     private readonly object _logLock = new();
     private readonly SemaphoreSlim _flushSignal = new(0, 1);
@@ -544,25 +558,38 @@ public sealed class TelemetryService : IDisposable
                 if (HasPendingFiles())
                     TriggerFlush(delayNow: false);
             }
-            else if (statusCode == 400 && batchItems.Count > 1)
-            {
-                // Isolate any single malformed report so valid ones still go through
-                foreach (var (fp, dto) in batchItems)
-                {
-                    try
-                    {
-                        var (singleOk, singleCode, _) = await api.SendErrorReportsBatchAsync([dto], ct).ConfigureAwait(false);
-                        if (singleOk || singleCode == 400)
-                            try { File.Delete(fp); } catch { }
-                    }
-                    catch { break; }
-                }
-            }
             else
             {
-                _consecutiveFailures++;
-                var backoffSec = Math.Min(600, 30 * (int)Math.Pow(2, Math.Min(_consecutiveFailures - 1, 5)));
-                _nextAllowedUploadUtc = DateTime.UtcNow.AddSeconds(backoffSec);
+                var action = ClassifyBatchFailure(statusCode, batchItems.Count);
+                if (action == TelemetryBatchFailureAction.DropSingle)
+                {
+                    // Single malformed report rejected with HTTP 400 — drop it instead of retrying forever.
+                    try { File.Delete(batchItems[0].FilePath); } catch { }
+                    _consecutiveFailures = 0;
+                    _nextAllowedUploadUtc = DateTime.MinValue;
+                    if (HasPendingFiles())
+                        TriggerFlush(delayNow: false);
+                }
+                else if (action == TelemetryBatchFailureAction.IsolateBatch)
+                {
+                    // Isolate any single malformed report so valid ones still go through
+                    foreach (var (fp, dto) in batchItems)
+                    {
+                        try
+                        {
+                            var (singleOk, singleCode, _) = await api.SendErrorReportsBatchAsync([dto], ct).ConfigureAwait(false);
+                            if (singleOk || singleCode == 400)
+                                try { File.Delete(fp); } catch { }
+                        }
+                        catch { break; }
+                    }
+                }
+                else
+                {
+                    _consecutiveFailures++;
+                    var backoffSec = Math.Min(600, 30 * (int)Math.Pow(2, Math.Min(_consecutiveFailures - 1, 5)));
+                    _nextAllowedUploadUtc = DateTime.UtcNow.AddSeconds(backoffSec);
+                }
             }
         }
         catch (OperationCanceledException) { }
