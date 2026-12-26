@@ -143,6 +143,49 @@ public sealed class GameConfigService
         return true;
     }
 
+    public static bool HasDxvkFallbackBundle(string gameDir)
+    {
+        if (string.IsNullOrWhiteSpace(gameDir)) return false;
+        return File.Exists(Path.Combine(gameDir, "_remaster", "dxvk", "d3d9_v2.bin"));
+    }
+
+    public static bool ApplyDxvkVariantIfPresent(string gameDir, DxvkTier tier)
+    {
+        if (string.IsNullOrWhiteSpace(gameDir) || tier == DxvkTier.None) return false;
+        var variantName = tier == DxvkTier.V2_4 ? "d3d9_v2.bin" : "d3d9_v3.bin";
+        var src = Path.Combine(gameDir, "_remaster", "dxvk", variantName);
+        if (!File.Exists(src)) return false;
+
+        var dst = Path.Combine(gameDir, "d3d9.dll");
+        if (!File.Exists(dst) || !FilesEqualShared(src, dst))
+            File.Copy(src, dst, overwrite: true);
+
+        UpdateDxvkConfForTier(Path.Combine(gameDir, "dxvk.conf"), tier);
+        return true;
+    }
+
+    internal static void UpdateDxvkConfForTier(string dxvkConfPath, DxvkTier tier)
+    {
+        if (!File.Exists(dxvkConfPath) || tier == DxvkTier.None) return;
+        var content = File.ReadAllText(dxvkConfPath);
+        var targetKey = tier == DxvkTier.V2_4 ? "d3d9.cachedDynamicBuffers" : "d3d9.cachedWriteOnlyBuffers";
+        var otherKey = tier == DxvkTier.V2_4 ? "d3d9.cachedWriteOnlyBuffers" : "d3d9.cachedDynamicBuffers";
+        var updated = content;
+
+        var rxOther = new Regex($@"^([ \t]*){Regex.Escape(otherKey)}[ \t]*=[^\r\n]*$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+        if (rxOther.IsMatch(updated))
+            updated = rxOther.Replace(updated, $"$1{targetKey} = True");
+        else if (!Regex.IsMatch(updated, $@"^[ \t]*{Regex.Escape(targetKey)}[ \t]*=", RegexOptions.Multiline | RegexOptions.IgnoreCase))
+        {
+            var eol = updated.Contains("\r\n") ? "\r\n" : "\n";
+            if (updated.Length > 0 && !updated.EndsWith('\n')) updated += eol;
+            updated += $"{targetKey} = True{eol}";
+        }
+
+        if (!string.Equals(updated, content, StringComparison.Ordinal))
+            File.WriteAllText(dxvkConfPath, updated, new UTF8Encoding(false));
+    }
+
     public static bool ApplyCpuVariantIfPresent(string gameDir, CpuTier effectiveTier)
     {
         // Stored under _remaster\cpu\*.bin (NOT root *.asi) so Miles Sound System (Mss32.dll) never loads all 3 at once!

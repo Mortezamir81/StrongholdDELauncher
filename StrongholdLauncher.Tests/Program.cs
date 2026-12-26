@@ -407,7 +407,9 @@ internal static class Program
         var rtxOld = VulkanProbeService.CreateDeviceReport("NVIDIA GeForce RTX 2070 Super", 0x10DE, 0x1E91, 2, vk13, 0, new HashSet<string>());
         var uhdOld = VulkanProbeService.CreateDeviceReport("Intel(R) UHD Graphics", 0x8086, 0x9BC4, 1, vk12, 0, new HashSet<string>());
         var repOld = VulkanProbeService.Evaluate(true, true, [rtxOld, uhdOld], arianghDxgi);
-        Expect(!repOld.IsCompatible, "VK-01 Ariangh outdated drivers must be incompatible");
+        Expect(!repOld.IsCompatible, "VK-01 Ariangh outdated drivers must be incompatible with v3.1");
+        Expect(repOld.IsDxvk24Compatible && repOld.BestAvailableTier == DxvkTier.V2_4 && repOld.FallbackDeviceName == "NVIDIA GeForce RTX 2070 Super",
+            $"VK-01 Ariangh must be v2.4 fallback compatible, got v24={repOld.IsDxvk24Compatible} tier={repOld.BestAvailableTier} dev={repOld.FallbackDeviceName}");
         Expect(repOld.HasOnlyOutdatedDriverIssue, "VK-01 flagged as outdated driver");
         Expect(repOld.UserMessageFa != null &&
                repOld.UserMessageFa.Contains("RTX 2070 Super", StringComparison.Ordinal) &&
@@ -421,24 +423,83 @@ internal static class Program
         // Case 2: Missing 32-bit SysWOW64 vulkan-1.dll must fail even if 64-bit device is Vulkan 1.4
         var rtx14 = VulkanProbeService.CreateDeviceReport("NVIDIA GeForce RTX 4070 SUPER", 0x10DE, 0x2783, 2, vk14, 0, new HashSet<string>());
         var repNo32 = VulkanProbeService.Evaluate(true, false, [rtx14], arianghDxgi);
-        Expect(!repNo32.IsCompatible && (repNo32.UserMessageFa?.Contains("SysWOW64", StringComparison.Ordinal) == true),
-            "VK-02 missing 32-bit Vulkan loader must fail");
+        Expect(!repNo32.IsCompatible && !repNo32.IsDxvk24Compatible && repNo32.BestAvailableTier == DxvkTier.None &&
+               (repNo32.UserMessageFa?.Contains("SysWOW64", StringComparison.Ordinal) == true),
+            "VK-02 missing 32-bit Vulkan loader must fail both tiers");
 
         // Case 3: Healthy hybrid laptop (old Intel UHD + Vulkan 1.4 RTX) must pass and pick discrete GPU
         var repHybridOk = VulkanProbeService.Evaluate(true, true, [uhdOld, rtx14], arianghDxgi);
-        Expect(repHybridOk.IsCompatible && repHybridOk.PreferredDeviceName == "NVIDIA GeForce RTX 4070 SUPER" && repHybridOk.StatusBadgeText == "Vulkan 1.4 ✓",
+        Expect(repHybridOk.IsCompatible && repHybridOk.BestAvailableTier == DxvkTier.V3_1 &&
+               repHybridOk.PreferredDeviceName == "NVIDIA GeForce RTX 4070 SUPER" && repHybridOk.StatusBadgeText == "Vulkan 1.4 ✓",
             $"VK-03 healthy hybrid should pass with RTX 4070 SUPER, got ok={repHybridOk.IsCompatible} dev={repHybridOk.PreferredDeviceName} badge={repHybridOk.StatusBadgeText}");
 
-        // Case 4: Vulkan 1.3 with only VK_KHR_load_store_op_none (missing VK_KHR_maintenance5) must fail
+        // Case 4: Vulkan 1.3 with only VK_KHR_load_store_op_none (missing VK_KHR_maintenance5) must fail v3.1 but qualify for v2.4
         var rtxNoM5 = VulkanProbeService.CreateDeviceReport("GPU-NoM5", 0x10DE, 0x1, 2, vk13, 0, new HashSet<string> { "VK_KHR_load_store_op_none" });
         var repNoM5 = VulkanProbeService.Evaluate(true, true, [rtxNoM5], []);
-        Expect(!repNoM5.IsCompatible && (repNoM5.UserMessageFa?.Contains("VK_KHR_maintenance5", StringComparison.Ordinal) == true),
-            "VK-04 missing VK_KHR_maintenance5 must fail");
+        Expect(!repNoM5.IsCompatible && repNoM5.IsDxvk24Compatible && repNoM5.BestAvailableTier == DxvkTier.V2_4 &&
+               (repNoM5.UserMessageFa?.Contains("VK_KHR_maintenance5", StringComparison.Ordinal) == true),
+            "VK-04 missing VK_KHR_maintenance5 must fail v3.1 and allow v2.4 fallback");
+
+        // Case 4b: Integrated-only Vulkan 1.2 device fails both v3.1 and v2.4
+        var repUhdOnly = VulkanProbeService.Evaluate(true, true, [uhdOld], [arianghDxgi[0]]);
+        Expect(!repUhdOnly.IsCompatible && !repUhdOnly.IsDxvk24Compatible && repUhdOnly.BestAvailableTier == DxvkTier.None,
+            "VK-04b Vulkan 1.2-only GPU must fail both v3.1 and v2.4");
 
         // Case 5: CPU software rasterizer alone must not count as compatible hardware
         var cpuSw = VulkanProbeService.CreateDeviceReport("llvmpipe", 0x10005, 0, 4, vk14, 0, new HashSet<string>());
         var repCpu = VulkanProbeService.Evaluate(true, true, [cpuSw], []);
-        Expect(!repCpu.IsCompatible, "VK-05 CPU rasterizer must not satisfy hardware Vulkan check");
+        Expect(!repCpu.IsCompatible && !repCpu.IsDxvk24Compatible && repCpu.BestAvailableTier == DxvkTier.None,
+            "VK-05 CPU rasterizer must not satisfy hardware Vulkan check");
+
+        // Case 5b: Dual-DXVK selection & ApplyDxvkVariantIfPresent file swap + dxvk.conf toggle
+        var tmpGame = Path.Combine(Path.GetTempPath(), "shl_dxvk_test_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(tmpGame);
+            File.WriteAllText(Path.Combine(tmpGame, "d3d9.dll"), "ORIG");
+            File.WriteAllText(Path.Combine(tmpGame, "dxvk.conf"), "d3d9.presentInterval = 1\nd3d9.cachedWriteOnlyBuffers = True\n");
+
+            // Without _remaster\dxvk\d3d9_v2.bin: Ariangh resolves to None (shows warning modal)
+            Expect(MainViewModel.ResolveEffectiveDxvkTier(repOld, tmpGame) == DxvkTier.None, "DXVK-01 no fallback bundle -> None");
+            Expect(!GameConfigService.ApplyDxvkVariantIfPresent(tmpGame, DxvkTier.V2_4), "DXVK-02 missing bundle returns false");
+            Expect(File.ReadAllText(Path.Combine(tmpGame, "d3d9.dll")) == "ORIG", "DXVK-02 preserves d3d9.dll when bundle missing");
+
+            // With _remaster\dxvk\d3d9_v2.bin & d3d9_v3.bin: Ariangh -> V2_4, RTX 4070 -> V3_1, UHD-only -> None
+            var dxvkBundle = Path.Combine(tmpGame, "_remaster", "dxvk");
+            Directory.CreateDirectory(dxvkBundle);
+            File.WriteAllText(Path.Combine(dxvkBundle, "d3d9_v2.bin"), "DXVK241");
+            File.WriteAllText(Path.Combine(dxvkBundle, "d3d9_v3.bin"), "DXVK311");
+            Expect(MainViewModel.ResolveEffectiveDxvkTier(repOld, tmpGame) == DxvkTier.V2_4, "DXVK-03 Ariangh with bundle -> V2_4");
+            Expect(MainViewModel.ResolveEffectiveDxvkTier(repHybridOk, tmpGame) == DxvkTier.V3_1, "DXVK-04 modern GPU -> V3_1");
+            Expect(MainViewModel.ResolveEffectiveDxvkTier(repUhdOnly, tmpGame) == DxvkTier.None, "DXVK-05 Vulkan 1.2-only -> None");
+
+            // Swap to V2_4
+            Expect(GameConfigService.ApplyDxvkVariantIfPresent(tmpGame, DxvkTier.V2_4), "DXVK-06 apply V2_4 succeeds");
+            Expect(File.ReadAllText(Path.Combine(tmpGame, "d3d9.dll")) == "DXVK241", "DXVK-06 d3d9.dll switched to v2.4.1");
+            var confV2 = File.ReadAllText(Path.Combine(tmpGame, "dxvk.conf"));
+            Expect(confV2.Contains("d3d9.cachedDynamicBuffers = True", StringComparison.Ordinal) &&
+                   !confV2.Contains("d3d9.cachedWriteOnlyBuffers", StringComparison.Ordinal),
+                $"DXVK-06 dxvk.conf switched to cachedDynamicBuffers, got:\n{confV2}");
+
+            // Swap back to V3_1
+            Expect(GameConfigService.ApplyDxvkVariantIfPresent(tmpGame, DxvkTier.V3_1), "DXVK-07 apply V3_1 succeeds");
+            Expect(File.ReadAllText(Path.Combine(tmpGame, "d3d9.dll")) == "DXVK311", "DXVK-07 d3d9.dll switched back to v3.1.1");
+            var confV3 = File.ReadAllText(Path.Combine(tmpGame, "dxvk.conf"));
+            Expect(confV3.Contains("d3d9.cachedWriteOnlyBuffers = True", StringComparison.Ordinal) &&
+                   !confV3.Contains("d3d9.cachedDynamicBuffers", StringComparison.Ordinal),
+                $"DXVK-07 dxvk.conf switched back to cachedWriteOnlyBuffers, got:\n{confV3}");
+
+            // Missing key edge case appends cleanly
+            var confNoKey = Path.Combine(tmpGame, "dxvk_nokey.conf");
+            File.WriteAllText(confNoKey, "d3d9.presentInterval = 1");
+            GameConfigService.UpdateDxvkConfForTier(confNoKey, DxvkTier.V2_4);
+            Expect(File.ReadAllText(confNoKey).Contains("d3d9.cachedDynamicBuffers = True", StringComparison.Ordinal),
+                "DXVK-08 missing key appends cachedDynamicBuffers");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpGame, recursive: true); } catch { }
+        }
 
         // Case 6: Live native probe on the current dev machine (sanity check P/Invoke struct layout)
         var live = VulkanProbeService.Probe([]);

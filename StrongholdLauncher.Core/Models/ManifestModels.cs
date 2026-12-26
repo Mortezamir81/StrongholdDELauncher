@@ -381,6 +381,13 @@ public sealed class DisplayMonitorInfo
     public override string ToString() => DisplayLabel;
 }
 
+public enum DxvkTier
+{
+    None = 0,
+    V2_4 = 1,
+    V3_1 = 2
+}
+
 public sealed class VulkanDeviceReport
 {
     public string Name { get; set; } = string.Empty;
@@ -394,6 +401,7 @@ public sealed class VulkanDeviceReport
     public bool HasLoadStoreOpNone { get; set; }
     public bool HasMaintenance5 { get; set; }
     public bool IsHardware => !string.Equals(DeviceType, "Cpu", StringComparison.OrdinalIgnoreCase);
+    public bool IsDxvk24Compatible => IsHardware && SupportsVulkan13;
     public bool IsDxvkCompatible => IsHardware && SupportsVulkan13 && HasLoadStoreOpNone && HasMaintenance5;
 }
 
@@ -403,10 +411,14 @@ public sealed class VulkanCompatibilityReport
     public bool HasLoader32 { get; set; }
     public string LoaderVersionText { get; set; } = string.Empty;
     public bool IsCompatible { get; set; }
+    public bool IsDxvk24Compatible { get; set; }
+    public DxvkTier BestAvailableTier { get; set; } = DxvkTier.None;
     public bool HasOnlyOutdatedDriverIssue { get; set; }
     public string StatusBadgeText { get; set; } = "Vulkan ✕";
     public string? PreferredDeviceName { get; set; }
     public string? PreferredDeviceApiVersion { get; set; }
+    public string? FallbackDeviceName { get; set; }
+    public string? FallbackDeviceApiVersion { get; set; }
     public string? UserMessageFa { get; set; }
     public string? ProbeError { get; set; }
     public List<VulkanDeviceReport> Devices { get; set; } = [];

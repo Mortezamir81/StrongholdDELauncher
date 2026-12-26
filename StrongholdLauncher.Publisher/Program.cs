@@ -276,7 +276,7 @@ internal static class Program
             TotalCompressedBytes = totalComp,
             Files = manifestFiles,
             DeletedFiles = deleted,
-            PreserveIfExists = ["sh2perf.ini", "dxvk.conf", "sh2perf.asi"],
+            PreserveIfExists = ["sh2perf.ini", "dxvk.conf", "sh2perf.asi", "d3d9.dll"],
             RequiresCacheRebuild = prev is null || cacheAffected,
             IsMandatory = isMandatory,
             MinSupportedVersion = string.IsNullOrWhiteSpace(minVersion) ? null : minVersion.Trim()
@@ -374,7 +374,10 @@ internal static class Program
         }
 
         if (top.Equals("_remaster", StringComparison.OrdinalIgnoreCase))
-            return parts.Length < 2 || (!parts[1].Equals("originals", StringComparison.OrdinalIgnoreCase) && !parts[1].Equals("cpu", StringComparison.OrdinalIgnoreCase));
+            return parts.Length < 2 ||
+                   (!parts[1].Equals("originals", StringComparison.OrdinalIgnoreCase) &&
+                    !parts[1].Equals("cpu", StringComparison.OrdinalIgnoreCase) &&
+                    !parts[1].Equals("dxvk", StringComparison.OrdinalIgnoreCase));
 
         if (top.Equals("shadercache", StringComparison.OrdinalIgnoreCase))
             return !includeShaderCache;

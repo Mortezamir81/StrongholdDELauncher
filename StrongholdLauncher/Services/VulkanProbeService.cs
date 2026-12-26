@@ -144,6 +144,8 @@ public static class VulkanProbeService
         {
             var best = compatible[0];
             report.IsCompatible = true;
+            report.IsDxvk24Compatible = true;
+            report.BestAvailableTier = DxvkTier.V3_1;
             report.PreferredDeviceName = best.Name;
             report.PreferredDeviceApiVersion = best.ApiVersionText;
             report.StatusBadgeText = $"Vulkan {MajorMinor(best.ApiVersionRaw)} ✓";
@@ -164,6 +166,19 @@ public static class VulkanProbeService
         report.IsCompatible = false;
         report.HasOnlyOutdatedDriverIssue = true;
         report.StatusBadgeText = "Vulkan ✕";
+
+        var compat24 = hwDevices
+            .Where(d => d.IsDxvk24Compatible)
+            .OrderByDescending(d => DeviceTypeRank(d.DeviceType))
+            .ThenByDescending(d => d.ApiVersionRaw)
+            .ToList();
+        if (compat24.Count > 0)
+        {
+            report.IsDxvk24Compatible = true;
+            report.BestAvailableTier = DxvkTier.V2_4;
+            report.FallbackDeviceName = compat24[0].Name;
+            report.FallbackDeviceApiVersion = compat24[0].ApiVersionText;
+        }
 
         var bestCandidate = hwDevices
             .OrderByDescending(d => DeviceTypeRank(d.DeviceType))

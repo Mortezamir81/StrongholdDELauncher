@@ -77,12 +77,13 @@ public sealed class HardwareService
         sb.AppendLine($"Vulkan: {p.VulkanAvailable} (Loader64={p.HasVulkan64Loader}, Loader32={p.HasVulkan32Loader}) | VC++2010x86: {p.HasVc2010X86} | d3dx9_41: {p.HasD3dx9_41} | d3dx9_43: {p.HasD3dx9_43}");
         if (p.VulkanReport != null)
         {
+            sb.AppendLine($"Vulkan Tier: Best={p.VulkanReport.BestAvailableTier} | V2.4Ok={p.VulkanReport.IsDxvk24Compatible} | V3.1Ok={p.VulkanReport.IsCompatible}");
             if (!string.IsNullOrWhiteSpace(p.VulkanReport.LoaderVersionText))
                 sb.AppendLine($"Vulkan Loader: {p.VulkanReport.LoaderVersionText}");
             if (!string.IsNullOrWhiteSpace(p.VulkanReport.ProbeError))
                 sb.AppendLine($"Vulkan Probe Error: {p.VulkanReport.ProbeError}");
             foreach (var vd in p.VulkanReport.Devices)
-                sb.AppendLine($"Vulkan Device: {vd.Name} ({vd.DeviceType}, API={vd.ApiVersionText}, LoadStoreOpNone={vd.HasLoadStoreOpNone}, Maintenance5={vd.HasMaintenance5}, Compatible={vd.IsDxvkCompatible})");
+                sb.AppendLine($"Vulkan Device: {vd.Name} ({vd.DeviceType}, API={vd.ApiVersionText}, LoadStoreOpNone={vd.HasLoadStoreOpNone}, Maintenance5={vd.HasMaintenance5}, V2.4Ok={vd.IsDxvk24Compatible}, Compatible={vd.IsDxvkCompatible})");
         }
         foreach (var g in p.Gpus)
             sb.AppendLine($"GPU: {g.Name} ({g.Vendor}, VRAM={g.VramDisplay}, VendorId=0x{g.VendorId:X4}, Driver={g.DriverVersion})");
