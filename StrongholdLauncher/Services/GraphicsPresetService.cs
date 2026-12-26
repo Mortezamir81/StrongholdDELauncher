@@ -32,7 +32,7 @@ public sealed record SimulatedSpecOption(
 /// </summary>
 public sealed class GraphicsPresetService
 {
-    public const int CurrentGraphicsXmlDefaultsVersion = 1;
+    public const int CurrentGraphicsXmlDefaultsVersion = 2;
 
     private static readonly (string Element, string Attr, string Value)[] BaselineGraphicsXmlElements =
     [
@@ -53,7 +53,7 @@ public sealed class GraphicsPresetService
         ("enhancedWater", "enabled", "true"),
         ("normalMaps", "enabled", "true"),
         ("multipassShaders", "enabled", "false"),
-        ("settingsDialog", "enabled", "true"),
+        ("settingsDialog", "enabled", "false"),
         ("shaderVersion", "value", "3.0"),
         ("gfxLevel", "value", "5"),
         ("cloudShadow", "enabled", "false"),

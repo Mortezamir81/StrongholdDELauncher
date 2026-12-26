@@ -672,6 +672,7 @@ internal static class Program
                    freshDoc.Root?.Element("particleLevel")?.Attribute("value")?.Value == "2" &&
                    freshDoc.Root?.Element("snow")?.Attribute("enabled")?.Value == "true" &&
                    freshDoc.Root?.Element("gfxLevel")?.Attribute("value")?.Value == "5" &&
+                   freshDoc.Root?.Element("settingsDialog")?.Attribute("enabled")?.Value == "false" &&
                    freshDoc.Root?.Element("resolution")?.Attribute("format")?.Value == "X8R8G8B8" &&
                    freshDoc.Root?.Elements().Count() == 27,
                 $"XML-01 fresh XML mismatch (count={freshDoc.Root?.Elements().Count()})");
@@ -684,6 +685,7 @@ internal static class Program
                   <multiSamples value="3" />
                   <drawGrass enabled="true" />
                   <cloudShadow enabled="true" />
+                  <settingsDialog enabled="true" />
                   <gfxLevel value="4" />
                 </graphicssettings>
                 """);
@@ -697,6 +699,7 @@ internal static class Program
                    migDoc.Root?.Element("multiSamples")?.Attribute("value")?.Value == "3" &&
                    migDoc.Root?.Element("drawGrass")?.Attribute("enabled")?.Value == "false" &&
                    migDoc.Root?.Element("cloudShadow")?.Attribute("enabled")?.Value == "false" &&
+                   migDoc.Root?.Element("settingsDialog")?.Attribute("enabled")?.Value == "false" &&
                    migDoc.Root?.Element("gfxLevel")?.Attribute("value")?.Value == "5" &&
                    migDoc.Root?.Element("snow")?.Attribute("enabled")?.Value == "true",
                 "XML-02 existing XML migration failed");
