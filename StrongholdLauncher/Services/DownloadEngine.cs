@@ -762,6 +762,7 @@ public sealed class DownloadEngine
         var primaryTarget = PathSafety.ResolveUnderRoot(installDir, rep.Path);
         ensureParentDir(primaryTarget);
         var partPath = Path.Combine(stagingDir, grp.Sha + ".zst.part");
+        var tmpPath = primaryTarget + ".extract.tmp";
         var url = _api.BuildObjectUrl(gameId, rep.ObjectPath);
 
         var meta = await DownloadFileWithResumeAsync(
@@ -769,10 +770,29 @@ public sealed class DownloadEngine
 
         try
         {
+            // LNCH-03: Decompress/copy into a staging temp file and verify SHA-256 BEFORE overwriting primaryTarget
+            // so a corrupt/truncated download can never permanently corrupt preserveIfExists files (sh2perf.asi/ini).
             if (string.Equals(rep.Compression, "zstd", StringComparison.OrdinalIgnoreCase))
-                await DecompressFileBufferedAsync(partPath, primaryTarget, ct).ConfigureAwait(false);
+                await DecompressFileBufferedAsync(partPath, tmpPath, ct).ConfigureAwait(false);
             else
-                File.Move(partPath, primaryTarget, overwrite: true);
+                File.Copy(partPath, tmpPath, overwrite: true);
+
+            if (!File.Exists(tmpPath))
+            {
+                onAntivirusBlocked?.Invoke(rep.Path);
+                throw new BlockedFileException(primaryTarget, $"فایل '{rep.Path}' بلافاصله بعد از استخراج ناپدید شد (احتمالاً توسط آنتی‌ویروس حذف شده).");
+            }
+
+            if (!await VerifyAndCommitExtractedAsync(tmpPath, primaryTarget, grp.Sha, ct).ConfigureAwait(false))
+            {
+                try { if (File.Exists(partPath)) File.Delete(partPath); } catch { }
+                throw new IOException($"عدم تطابق هش SHA-256 پس از استخراج فایل '{rep.Path}'.");
+            }
+
+            if (!string.Equals(rep.Compression, "zstd", StringComparison.OrdinalIgnoreCase))
+            {
+                try { if (File.Exists(partPath)) File.Delete(partPath); } catch { }
+            }
 
             if (!File.Exists(primaryTarget))
             {
@@ -780,19 +800,14 @@ public sealed class DownloadEngine
                 throw new BlockedFileException(primaryTarget, $"فایل '{rep.Path}' بلافاصله بعد از استخراج ناپدید شد (احتمالاً توسط آنتی‌ویروس حذف شده).");
             }
 
-            var actualHash = await Hashing.ComputeSha256Async(primaryTarget, ct).ConfigureAwait(false);
-            if (!string.Equals(actualHash, grp.Sha, StringComparison.OrdinalIgnoreCase))
-            {
-                try { if (File.Exists(partPath)) File.Delete(partPath); } catch { }
-                throw new IOException($"عدم تطابق هش SHA-256 پس از استخراج فایل '{rep.Path}'.");
-            }
-
-            // Replicate locally to any other manifest path sharing this exact SHA-256
+            // Replicate locally to any other manifest path sharing this exact SHA-256 (atomic replace)
             for (int i = 1; i < grp.Targets.Count; i++)
             {
                 var dupPath = PathSafety.ResolveUnderRoot(installDir, grp.Targets[i].Path);
                 ensureParentDir(dupPath);
-                File.Copy(primaryTarget, dupPath, overwrite: true);
+                var dupTmp = dupPath + ".extract.tmp";
+                File.Copy(primaryTarget, dupTmp, overwrite: true);
+                File.Move(dupTmp, dupPath, overwrite: true);
             }
         }
         catch (OperationCanceledException)
@@ -920,9 +935,7 @@ public sealed class DownloadEngine
                             ensureParentDir(dst);
                             try
                             {
-                                await using var outFs = new FileStream(dst, FileMode.Create, FileAccess.Write, FileShare.None, 64 * 1024, useAsync: true);
-                                if (rawLen > 0)
-                                    await outFs.WriteAsync(rawBuf.AsMemory(rawOffset, rawLen), ct).ConfigureAwait(false);
+                                await WriteBytesAtomicallyAsync(dst, rawBuf.AsMemory(rawOffset, rawLen), ct).ConfigureAwait(false);
                             }
                             catch (OperationCanceledException)
                             {
@@ -1036,7 +1049,7 @@ public sealed class DownloadEngine
                 {
                     var dst = PathSafety.ResolveUnderRoot(installDir, t.Path);
                     ensureParentDir(dst);
-                    await File.WriteAllBytesAsync(dst, rawBytes, ct).ConfigureAwait(false);
+                    await WriteBytesAtomicallyAsync(dst, rawBytes, ct).ConfigureAwait(false);
                 }
 
                 report(rep.Path, compBytes.LongLength, false);
@@ -1208,6 +1221,45 @@ public sealed class DownloadEngine
                 File.Move(tmp, p, overwrite: true);
             }
             catch { }
+        }
+    }
+
+    internal static async Task<bool> VerifyAndCommitExtractedAsync(
+        string tmpPath,
+        string finalPath,
+        string expectedSha256,
+        CancellationToken ct)
+    {
+        var actualHash = await Hashing.ComputeSha256Async(tmpPath, ct).ConfigureAwait(false);
+        if (!string.Equals(actualHash, expectedSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+            return false;
+        }
+        File.Move(tmpPath, finalPath, overwrite: true);
+        return true;
+    }
+
+    internal static async Task WriteBytesAtomicallyAsync(
+        string finalPath,
+        ReadOnlyMemory<byte> data,
+        CancellationToken ct)
+    {
+        var tmpPath = finalPath + ".tmp";
+        try
+        {
+            await using (var outFs = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None, 64 * 1024, useAsync: true))
+            {
+                if (!data.IsEmpty)
+                    await outFs.WriteAsync(data, ct).ConfigureAwait(false);
+                await outFs.FlushAsync(ct).ConfigureAwait(false);
+            }
+            File.Move(tmpPath, finalPath, overwrite: true);
+        }
+        catch
+        {
+            try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+            throw;
         }
     }
 

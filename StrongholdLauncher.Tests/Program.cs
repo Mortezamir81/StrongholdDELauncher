@@ -1,5 +1,9 @@
+using System.Diagnostics;
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using StrongholdLauncher.Core.Models;
+using StrongholdLauncher.Core.Security;
 using StrongholdLauncher.Services;
 using StrongholdLauncher.ViewModels;
 
@@ -225,8 +229,173 @@ internal static class Program
         Console.WriteLine("[LNCH-20] Install dir change verification gate OK");
     }
 
+    private static void TestLnch01UpdateSecurityChecks()
+    {
+        LauncherUpdater.EnsureSecureUpdateUrl("https://updater.alcatrack.ir/api/updates/strongholdlauncher/download-diff", false);
+        LauncherUpdater.EnsureSecureUpdateUrl("http://localhost:10507/api/updates/strongholdlauncher/download-diff", true);
+        LauncherUpdater.EnsureSecureUpdateUrl("http://127.0.0.1:10507/api/updates/strongholdlauncher/download-diff", true);
+
+        bool threwHttp = false;
+        try { LauncherUpdater.EnsureSecureUpdateUrl("http://evil.example/api/updates/x", false); }
+        catch (InvalidOperationException) { threwHttp = true; }
+        Expect(threwHttp, "LNCH-01 must block non-HTTPS update URL");
+
+        bool threwLocal = false;
+        try { LauncherUpdater.EnsureSecureUpdateUrl("http://localhost:10507/api/updates/x", false); }
+        catch (InvalidOperationException) { threwLocal = true; }
+        Expect(threwLocal, "LNCH-01 must block localhost HTTP when allowInsecureLocalhost=false");
+
+        LauncherUpdater.ValidateDownloadedSize(100, 100);
+        bool threwTrunc = false;
+        try { LauncherUpdater.ValidateDownloadedSize(50, 100); }
+        catch (IOException) { threwTrunc = true; }
+        Expect(threwTrunc, "LNCH-01 must reject truncated Content-Length download");
+
+        bool threwEmpty = false;
+        try { LauncherUpdater.ValidateDownloadedSize(0, null); }
+        catch (IOException) { threwEmpty = true; }
+        Expect(threwEmpty, "LNCH-01 must reject empty download");
+
+        // Ed25519 manifest signature hook verification with real keypair
+        var tmp = Path.Combine(Path.GetTempPath(), "shl_lnch01_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(tmp);
+            var fileA = Path.Combine(tmp, "a.dll");
+            File.WriteAllText(fileA, "good-binary");
+            var shaA = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(fileA))).ToLowerInvariant();
+            var (pub, priv) = ManifestSigner.GenerateKeyPair();
+            var manifestJson = $"{{\"files\":{{\"a.dll\":\"{shaA}\"}}}}";
+            var manifestBytes = Encoding.UTF8.GetBytes(manifestJson);
+            var sig = ManifestSigner.SignUtf8(manifestJson, priv);
+
+            LauncherUpdater.VerifyExtractedFilesIfSigned(tmp, manifestBytes, sig, pub);
+
+            bool threwBadSig = false;
+            var (otherPub, _) = ManifestSigner.GenerateKeyPair();
+            try { LauncherUpdater.VerifyExtractedFilesIfSigned(tmp, manifestBytes, sig, otherPub); }
+            catch (InvalidDataException) { threwBadSig = true; }
+            Expect(threwBadSig, "LNCH-01 must reject invalid Ed25519 signature");
+
+            File.WriteAllText(fileA, "tampered");
+            bool threwTampered = false;
+            try { LauncherUpdater.VerifyExtractedFilesIfSigned(tmp, manifestBytes, sig, pub); }
+            catch (InvalidDataException) { threwTampered = true; }
+            Expect(threwTampered, "LNCH-01 must reject tampered file hash");
+
+            File.WriteAllText(fileA, "good-binary");
+            File.WriteAllText(Path.Combine(tmp, "extra.dll"), "rogue");
+            bool threwExtra = false;
+            try { LauncherUpdater.VerifyExtractedFilesIfSigned(tmp, manifestBytes, sig, pub); }
+            catch (InvalidDataException) { threwExtra = true; }
+            Expect(threwExtra, "LNCH-01 must reject unsigned extra file");
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, recursive: true); } catch { }
+        }
+        Console.WriteLine("[LNCH-01] Update HTTPS, Content-Length & Ed25519 manifest checks OK");
+    }
+
+    private static void TestLnch02ApplyUpdateScriptRetryAndRollback()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "shl lnch02 " + Guid.NewGuid().ToString("N"));
+        try
+        {
+            // Case A: Clean update succeeds, untouched file kept, stage files removed
+            var appA = Path.Combine(root, "appA");
+            var stageA = Path.Combine(root, "stageA");
+            var extA = Path.Combine(stageA, "files");
+            Directory.CreateDirectory(appA);
+            Directory.CreateDirectory(extA);
+            File.WriteAllText(Path.Combine(appA, "a.dll"), "v1");
+            File.WriteAllText(Path.Combine(appA, "keep.txt"), "keep");
+            File.WriteAllText(Path.Combine(extA, "a.dll"), "v2");
+            File.WriteAllText(Path.Combine(extA, "new.dll"), "new");
+            File.WriteAllText(Path.Combine(stageA, "patch.zip"), "zip");
+            var cmdA = Path.Combine(stageA, "apply_update.cmd");
+            File.WriteAllText(cmdA, LauncherUpdater.BuildApplyUpdateScript(999999, extA, appA, Path.Combine(appA, "x.exe"), stageA, maxRetries: 2, relaunch: false), new UTF8Encoding(false));
+            using (var p = Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"{cmdA}\"") { UseShellExecute = false, CreateNoWindow = true })!)
+            {
+                p.WaitForExit(15000);
+                Expect(p.ExitCode == 0, $"LNCH-02 Case A exit 0, got {p.ExitCode}");
+            }
+            Expect(File.ReadAllText(Path.Combine(appA, "a.dll")) == "v2", "LNCH-02 Case A updated a.dll");
+            Expect(File.ReadAllText(Path.Combine(appA, "new.dll")) == "new", "LNCH-02 Case A added new.dll");
+            Expect(File.ReadAllText(Path.Combine(appA, "keep.txt")) == "keep", "LNCH-02 Case A preserved keep.txt");
+            Expect(!Directory.Exists(extA) && !File.Exists(Path.Combine(stageA, "patch.zip")), "LNCH-02 Case A cleaned staging artifacts");
+
+            // Case B: Locked b.dll forces failure -> a.dll MUST roll back to v1!
+            var appB = Path.Combine(root, "appB");
+            var stageB = Path.Combine(root, "stageB");
+            var extB = Path.Combine(stageB, "files");
+            Directory.CreateDirectory(appB);
+            Directory.CreateDirectory(extB);
+            File.WriteAllText(Path.Combine(appB, "a.dll"), "v1");
+            File.WriteAllText(Path.Combine(appB, "b.dll"), "b-v1");
+            File.WriteAllText(Path.Combine(extB, "a.dll"), "v2");
+            File.WriteAllText(Path.Combine(extB, "b.dll"), "b-v2");
+            var cmdB = Path.Combine(stageB, "apply_update.cmd");
+            File.WriteAllText(cmdB, LauncherUpdater.BuildApplyUpdateScript(999999, extB, appB, Path.Combine(appB, "x.exe"), stageB, maxRetries: 2, relaunch: false), new UTF8Encoding(false));
+            using (var lockStream = new FileStream(Path.Combine(appB, "b.dll"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            using (var p = Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"{cmdB}\"") { UseShellExecute = false, CreateNoWindow = true })!)
+            {
+                p.WaitForExit(15000);
+                Expect(p.ExitCode == 1, $"LNCH-02 Case B exit 1 on lock, got {p.ExitCode}");
+            }
+            Expect(File.ReadAllText(Path.Combine(appB, "a.dll")) == "v1", $"LNCH-02 Case B rolled back a.dll, got '{File.ReadAllText(Path.Combine(appB, "a.dll"))}'");
+            Expect(File.ReadAllText(Path.Combine(appB, "b.dll")) == "b-v1", "LNCH-02 Case B preserved locked b.dll");
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+        Console.WriteLine("[LNCH-02] apply_update.cmd retry, rollback & cleanup OK");
+    }
+
+    private static void TestLnch03AtomicVerifyAndCommit()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), "shl_lnch03_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(tmp);
+            var target = Path.Combine(tmp, "sh2perf.asi");
+            var tmpExtract = target + ".extract.tmp";
+            File.WriteAllText(target, "ORIGINAL-GOOD");
+            var goodBytes = Encoding.UTF8.GetBytes("NEW-GOOD");
+            var goodSha = Convert.ToHexString(SHA256.HashData(goodBytes)).ToLowerInvariant();
+
+            // Bad hash must NOT overwrite target and MUST delete tmp
+            File.WriteAllText(tmpExtract, "CORRUPT");
+            bool okBad = DownloadEngine.VerifyAndCommitExtractedAsync(tmpExtract, target, goodSha, CancellationToken.None).GetAwaiter().GetResult();
+            Expect(!okBad, "LNCH-03 corrupt extract must fail verification");
+            Expect(File.ReadAllText(target) == "ORIGINAL-GOOD", "LNCH-03 existing sh2perf.asi must remain intact on bad hash");
+            Expect(!File.Exists(tmpExtract), "LNCH-03 corrupt tmp file must be deleted");
+
+            // Good hash commits atomically and removes tmp
+            File.WriteAllBytes(tmpExtract, goodBytes);
+            bool okGood = DownloadEngine.VerifyAndCommitExtractedAsync(tmpExtract, target, goodSha, CancellationToken.None).GetAwaiter().GetResult();
+            Expect(okGood, "LNCH-03 valid extract must pass verification");
+            Expect(File.ReadAllText(target) == "NEW-GOOD", "LNCH-03 valid extract must replace target");
+            Expect(!File.Exists(tmpExtract), "LNCH-03 committed tmp file must be gone");
+
+            // WriteBytesAtomicallyAsync leaves no .tmp behind
+            var iniPath = Path.Combine(tmp, "sh2perf.ini");
+            DownloadEngine.WriteBytesAtomicallyAsync(iniPath, Encoding.UTF8.GetBytes("ok=1"), CancellationToken.None).GetAwaiter().GetResult();
+            Expect(File.ReadAllText(iniPath) == "ok=1" && !File.Exists(iniPath + ".tmp"), "LNCH-03 atomic write clean");
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, recursive: true); } catch { }
+        }
+        Console.WriteLine("[LNCH-03] Atomic extract verify & commit OK");
+    }
+
     private static int Main()
     {
+        TestLnch01UpdateSecurityChecks();
+        TestLnch02ApplyUpdateScriptRetryAndRollback();
+        TestLnch03AtomicVerifyAndCommit();
         TestLnch04ClearStateAndResumeFile();
         TestLnch05LiveSyncStamps();
         TestLnch08ClassifyBatchFailure();
