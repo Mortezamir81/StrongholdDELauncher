@@ -381,6 +381,37 @@ public sealed class DisplayMonitorInfo
     public override string ToString() => DisplayLabel;
 }
 
+public sealed class VulkanDeviceReport
+{
+    public string Name { get; set; } = string.Empty;
+    public uint VendorId { get; set; }
+    public uint DeviceId { get; set; }
+    public string DeviceType { get; set; } = "Other"; // Discrete, Integrated, Virtual, Cpu, Other
+    public uint ApiVersionRaw { get; set; }
+    public string ApiVersionText { get; set; } = string.Empty;
+    public uint DriverVersionRaw { get; set; }
+    public bool SupportsVulkan13 { get; set; }
+    public bool HasLoadStoreOpNone { get; set; }
+    public bool HasMaintenance5 { get; set; }
+    public bool IsHardware => !string.Equals(DeviceType, "Cpu", StringComparison.OrdinalIgnoreCase);
+    public bool IsDxvkCompatible => IsHardware && SupportsVulkan13 && HasLoadStoreOpNone && HasMaintenance5;
+}
+
+public sealed class VulkanCompatibilityReport
+{
+    public bool HasLoader64 { get; set; }
+    public bool HasLoader32 { get; set; }
+    public string LoaderVersionText { get; set; } = string.Empty;
+    public bool IsCompatible { get; set; }
+    public bool HasOnlyOutdatedDriverIssue { get; set; }
+    public string StatusBadgeText { get; set; } = "Vulkan ✕";
+    public string? PreferredDeviceName { get; set; }
+    public string? PreferredDeviceApiVersion { get; set; }
+    public string? UserMessageFa { get; set; }
+    public string? ProbeError { get; set; }
+    public List<VulkanDeviceReport> Devices { get; set; } = [];
+}
+
 public sealed class HardwareProfile
 {
     public string CpuName { get; set; } = "نامشخص";
@@ -400,6 +431,9 @@ public sealed class HardwareProfile
     public long TotalRamBytes { get; set; }
     public string OsDescription { get; set; } = string.Empty;
     public bool VulkanAvailable { get; set; }
+    public bool HasVulkan32Loader { get; set; }
+    public bool HasVulkan64Loader { get; set; }
+    public VulkanCompatibilityReport? VulkanReport { get; set; }
     public bool HasVc2010X86 { get; set; }
     public bool HasD3dx9_41 { get; set; }
     public bool HasD3dx9_43 { get; set; }

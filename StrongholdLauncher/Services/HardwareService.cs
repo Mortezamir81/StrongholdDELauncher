@@ -45,7 +45,11 @@ public sealed class HardwareService
                 : CpuTier.Sse2;
 
         profile.Gpus = EnumerateGpusDxgi();
-        profile.VulkanAvailable = CheckDllExistsInSystem("vulkan-1.dll", x86Wow64: false);
+        var vkReport = VulkanProbeService.Probe(profile.Gpus);
+        profile.VulkanReport = vkReport;
+        profile.HasVulkan64Loader = vkReport.HasLoader64;
+        profile.HasVulkan32Loader = vkReport.HasLoader32;
+        profile.VulkanAvailable = vkReport.IsCompatible;
         profile.HasVc2010X86 = CheckDllExistsInSystem("msvcr100.dll", x86Wow64: true);
         profile.HasD3dx9_41 = CheckDllExistsInSystem("d3dx9_41.dll", x86Wow64: true);
         profile.HasD3dx9_43 = CheckDllExistsInSystem("d3dx9_43.dll", x86Wow64: true);
@@ -70,7 +74,16 @@ public sealed class HardwareService
         sb.AppendLine($"Display: {p.PrimaryMonitorWidth}x{p.PrimaryMonitorHeight} @ {p.PrimaryMonitorRefreshHz}Hz");
         sb.AppendLine($"SIMD: SSE2={p.SupportsSse2} AVX={p.SupportsAvx} AVX2={p.SupportsAvx2} AVX-512={p.SupportsAvx512} (Best={p.DetectedBestCpuTier})");
         sb.AppendLine($"RAM: {p.TotalRamBytes / (1024.0 * 1024.0 * 1024.0):0.0} GB");
-        sb.AppendLine($"Vulkan: {p.VulkanAvailable} | VC++2010x86: {p.HasVc2010X86} | d3dx9_41: {p.HasD3dx9_41} | d3dx9_43: {p.HasD3dx9_43}");
+        sb.AppendLine($"Vulkan: {p.VulkanAvailable} (Loader64={p.HasVulkan64Loader}, Loader32={p.HasVulkan32Loader}) | VC++2010x86: {p.HasVc2010X86} | d3dx9_41: {p.HasD3dx9_41} | d3dx9_43: {p.HasD3dx9_43}");
+        if (p.VulkanReport != null)
+        {
+            if (!string.IsNullOrWhiteSpace(p.VulkanReport.LoaderVersionText))
+                sb.AppendLine($"Vulkan Loader: {p.VulkanReport.LoaderVersionText}");
+            if (!string.IsNullOrWhiteSpace(p.VulkanReport.ProbeError))
+                sb.AppendLine($"Vulkan Probe Error: {p.VulkanReport.ProbeError}");
+            foreach (var vd in p.VulkanReport.Devices)
+                sb.AppendLine($"Vulkan Device: {vd.Name} ({vd.DeviceType}, API={vd.ApiVersionText}, LoadStoreOpNone={vd.HasLoadStoreOpNone}, Maintenance5={vd.HasMaintenance5}, Compatible={vd.IsDxvkCompatible})");
+        }
         foreach (var g in p.Gpus)
             sb.AppendLine($"GPU: {g.Name} ({g.Vendor}, VRAM={g.VramDisplay}, VendorId=0x{g.VendorId:X4}, Driver={g.DriverVersion})");
 

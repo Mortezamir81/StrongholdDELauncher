@@ -2108,6 +2108,24 @@
                 </Border>
             </Grid>
 
+            <!-- GPU / VULKAN DRIVER ALERT MODAL -->
+            <Grid Grid.Row="1" Background="#D8070A10" Visibility="{Binding IsGpuDriverAlertOpen, Converter={StaticResource BoolToVis}}">
+                <Border Width="580" VerticalAlignment="Center" HorizontalAlignment="Center"
+                        Background="#17161E" BorderBrush="{StaticResource AmberBrush}" BorderThickness="1.3" CornerRadius="14" Padding="26">
+                    <StackPanel>
+                        <TextBlock Text="{Binding GpuDriverAlertTitle}" FontSize="17" FontWeight="Bold" Foreground="#FCD34D" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding GpuDriverAlertDetails}" FontSize="13" LineHeight="23" TextWrapping="Wrap" Margin="0,12,0,20" />
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                            <Button Style="{StaticResource PrimaryButton}" Height="40" Padding="22,0" FontSize="13" Content="بررسی مجدد" Command="{Binding RecheckGpuDriverCommand}" />
+                            <Button Style="{StaticResource SecondaryButton}" Content="اجرا به هر حال" Margin="10,0,0,0"
+                                    Command="{Binding LaunchIgnoringGpuDriverCommand}"
+                                    Visibility="{Binding GpuDriverAlertCanForceLaunch, Converter={StaticResource BoolToVis}}" />
+                            <Button Style="{StaticResource SecondaryButton}" Content="بستن" Margin="10,0,0,0" Command="{Binding DismissGpuDriverAlertCommand}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
             <!-- FULL-APP GALLERY LIGHTBOX (Covers ENTIRE launcher window + clean header bar + unmistakable Close + Zoom/Pan!) -->
             <Grid Grid.Row="0" Grid.RowSpan="2" Background="#FA05070B" Visibility="{Binding IsLightboxOpen, Converter={StaticResource BoolToVis}}">
                 <!-- Edge-to-edge Interactive Zoom/Pan Viewport below clean 56px top bar -->

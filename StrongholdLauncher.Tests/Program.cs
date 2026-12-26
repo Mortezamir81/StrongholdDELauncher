@@ -391,6 +391,111 @@ internal static class Program
         Console.WriteLine("[LNCH-03] Atomic extract verify & commit OK");
     }
 
+    private static void TestVulkanProbeAndDxvkDiagnostics()
+    {
+        const uint vk12 = (1u << 22) | (2u << 12);
+        const uint vk13 = (1u << 22) | (3u << 12);
+        const uint vk14 = (1u << 22) | (4u << 12);
+
+        var arianghDxgi = new List<GpuInfo>
+        {
+            new() { Name = "Intel(R) UHD Graphics", Vendor = "Intel", VendorId = 0x8086, DeviceId = 0x9BC4, DedicatedVramBytes = 128L * 1024 * 1024, DriverVersion = "26.20.100.7985" },
+            new() { Name = "NVIDIA GeForce RTX 2070 Super", Vendor = "NVIDIA", VendorId = 0x10DE, DeviceId = 0x1E91, DedicatedVramBytes = 8L * 1024 * 1024 * 1024, DriverVersion = "30.0.15.1278" }
+        };
+
+        // Case 1: Ariangh's exact laptop (RTX 2070 Super missing load_store_op_none & maintenance5, Intel UHD < 1.3)
+        var rtxOld = VulkanProbeService.CreateDeviceReport("NVIDIA GeForce RTX 2070 Super", 0x10DE, 0x1E91, 2, vk13, 0, new HashSet<string>());
+        var uhdOld = VulkanProbeService.CreateDeviceReport("Intel(R) UHD Graphics", 0x8086, 0x9BC4, 1, vk12, 0, new HashSet<string>());
+        var repOld = VulkanProbeService.Evaluate(true, true, [rtxOld, uhdOld], arianghDxgi);
+        Expect(!repOld.IsCompatible, "VK-01 Ariangh outdated drivers must be incompatible");
+        Expect(repOld.HasOnlyOutdatedDriverIssue, "VK-01 flagged as outdated driver");
+        Expect(repOld.UserMessageFa != null &&
+               repOld.UserMessageFa.Contains("RTX 2070 Super", StringComparison.Ordinal) &&
+               repOld.UserMessageFa.Contains("30.0.15.1278", StringComparison.Ordinal) &&
+               repOld.UserMessageFa.Contains("VK_KHR_load_store_op_none", StringComparison.Ordinal) &&
+               repOld.UserMessageFa.Contains("VK_KHR_maintenance5", StringComparison.Ordinal) &&
+               repOld.UserMessageFa.Contains("Vulkan 1.3", StringComparison.Ordinal) &&
+               repOld.UserMessageFa.Contains("NVIDIA", StringComparison.Ordinal),
+            $"VK-01 expected clear Persian message with GPU/driver/extensions, got:\n{repOld.UserMessageFa}");
+
+        // Case 2: Missing 32-bit SysWOW64 vulkan-1.dll must fail even if 64-bit device is Vulkan 1.4
+        var rtx14 = VulkanProbeService.CreateDeviceReport("NVIDIA GeForce RTX 4070 SUPER", 0x10DE, 0x2783, 2, vk14, 0, new HashSet<string>());
+        var repNo32 = VulkanProbeService.Evaluate(true, false, [rtx14], arianghDxgi);
+        Expect(!repNo32.IsCompatible && (repNo32.UserMessageFa?.Contains("SysWOW64", StringComparison.Ordinal) == true),
+            "VK-02 missing 32-bit Vulkan loader must fail");
+
+        // Case 3: Healthy hybrid laptop (old Intel UHD + Vulkan 1.4 RTX) must pass and pick discrete GPU
+        var repHybridOk = VulkanProbeService.Evaluate(true, true, [uhdOld, rtx14], arianghDxgi);
+        Expect(repHybridOk.IsCompatible && repHybridOk.PreferredDeviceName == "NVIDIA GeForce RTX 4070 SUPER" && repHybridOk.StatusBadgeText == "Vulkan 1.4 ✓",
+            $"VK-03 healthy hybrid should pass with RTX 4070 SUPER, got ok={repHybridOk.IsCompatible} dev={repHybridOk.PreferredDeviceName} badge={repHybridOk.StatusBadgeText}");
+
+        // Case 4: Vulkan 1.3 with only VK_KHR_load_store_op_none (missing VK_KHR_maintenance5) must fail
+        var rtxNoM5 = VulkanProbeService.CreateDeviceReport("GPU-NoM5", 0x10DE, 0x1, 2, vk13, 0, new HashSet<string> { "VK_KHR_load_store_op_none" });
+        var repNoM5 = VulkanProbeService.Evaluate(true, true, [rtxNoM5], []);
+        Expect(!repNoM5.IsCompatible && (repNoM5.UserMessageFa?.Contains("VK_KHR_maintenance5", StringComparison.Ordinal) == true),
+            "VK-04 missing VK_KHR_maintenance5 must fail");
+
+        // Case 5: CPU software rasterizer alone must not count as compatible hardware
+        var cpuSw = VulkanProbeService.CreateDeviceReport("llvmpipe", 0x10005, 0, 4, vk14, 0, new HashSet<string>());
+        var repCpu = VulkanProbeService.Evaluate(true, true, [cpuSw], []);
+        Expect(!repCpu.IsCompatible, "VK-05 CPU rasterizer must not satisfy hardware Vulkan check");
+
+        // Case 6: Live native probe on the current dev machine (sanity check P/Invoke struct layout)
+        var live = VulkanProbeService.Probe([]);
+        Console.WriteLine($"[VK-LIVE] Compatible={live.IsCompatible} Loader={live.LoaderVersionText} L64={live.HasLoader64} L32={live.HasLoader32} Err={live.ProbeError ?? "none"} Devices={live.Devices.Count}");
+        foreach (var d in live.Devices)
+            Console.WriteLine($"[VK-LIVE]   {d.Name} ({d.DeviceType}, API={d.ApiVersionText}, LoadStoreOpNone={d.HasLoadStoreOpNone}, Maintenance5={d.HasMaintenance5}, Ok={d.IsDxvkCompatible})");
+        Expect(live.HasLoader64 && live.ProbeError == null, $"VK-06 live Vulkan probe failed: {live.ProbeError}");
+
+        // Case 7: GameCrashMonitorService.AnalyzeDxvkLogText on error-23.txt snippet
+        const string err23Log = """
+            info:  Game: StrongholdLegends.exe
+            info:  DXVK: v3.1.1
+            info:  Found device: NVIDIA GeForce RTX 2070 Super (NVIDIA 512.78.0)
+            info:    Skipping: Device does not support required feature 'khrLoadStoreOpNone' (extension: VK_KHR_load_store_op_none)
+            info:  Found device: Intel(R) UHD Graphics ( 0.401.3889)
+            info:    Skipping: Device does not support Vulkan 1.3
+            warn:  DXVK: No adapters found. Please check your device filter settings
+            warn:  and Vulkan drivers. A Vulkan 1.3 capable setup is required.
+            """;
+        var aErr23 = GameCrashMonitorService.AnalyzeDxvkLogText(err23Log);
+        Expect(aErr23.HasError && aErr23.NoAdapter &&
+               (aErr23.Detail?.Contains("RTX 2070 Super", StringComparison.Ordinal) == true) &&
+               (aErr23.Detail?.Contains("khrLoadStoreOpNone", StringComparison.Ordinal) == true) &&
+               (aErr23.Detail?.Contains("Intel(R) UHD Graphics", StringComparison.Ordinal) == true),
+            $"VK-07 AnalyzeDxvkLogText failed on error-23 log: err={aErr23.HasError} noAdapter={aErr23.NoAdapter} detail={aErr23.Detail}");
+
+        // Case 8: Healthy hybrid laptop log (Intel skipped, RTX succeeds) must NOT be flagged
+        const string healthyHybridLog = """
+            info:  Game: StrongholdLegends.exe
+            info:  DXVK: v3.1.1
+            info:  Found device: Intel(R) UHD Graphics ( 0.401.3889)
+            info:    Skipping: Device does not support Vulkan 1.3
+            info:  Found device: NVIDIA GeForce RTX 4070 SUPER (NVIDIA 616.92.0)
+            info:  D3D9: VK_FORMAT_D16_UNORM_S8_UINT -> VK_FORMAT_D24_UNORM_S8_UINT
+            """;
+        var aHealthy = GameCrashMonitorService.AnalyzeDxvkLogText(healthyHybridLog);
+        Expect(!aHealthy.HasError && !aHealthy.NoAdapter,
+            $"VK-08 healthy hybrid log falsely flagged: err={aHealthy.HasError} noAdapter={aHealthy.NoAdapter} detail={aHealthy.Detail}");
+
+        // Case 9: Standard DXVK err: line still sets HasError=true and NoAdapter=false
+        var aStdErr = GameCrashMonitorService.AnalyzeDxvkLogText("err:   DxvkDevice: WaitForIdle failed");
+        Expect(aStdErr.HasError && !aStdErr.NoAdapter, "VK-09 standard err: must set HasError only");
+
+        // Case 10: GpuPreferenceService merge & eligibility rules
+        Expect(!GpuPreferenceService.ShouldApplyHighPerformance([arianghDxgi[1]]), "GPU-01 single GPU skipped");
+        Expect(!GpuPreferenceService.ShouldApplyHighPerformance([arianghDxgi[0]]), "GPU-02 integrated-only skipped");
+        Expect(GpuPreferenceService.ShouldApplyHighPerformance(arianghDxgi), "GPU-03 hybrid laptop enabled");
+        Expect(GpuPreferenceService.MergeHighPerformanceValue(null) == "GpuPreference=2;", "GPU-04 null -> 2");
+        Expect(GpuPreferenceService.MergeHighPerformanceValue("GpuPreference=0;") == "GpuPreference=2;", "GPU-05 0 -> 2");
+        Expect(GpuPreferenceService.MergeHighPerformanceValue("SwapEffectUpgradeEnable=1;GpuPreference=0;") == "SwapEffectUpgradeEnable=1;GpuPreference=2;", "GPU-06 preserves other flags");
+        Expect(GpuPreferenceService.MergeHighPerformanceValue("AutoHDREnable=0;") == "AutoHDREnable=0;GpuPreference=2;", "GPU-07 appends when absent");
+        Expect(GpuPreferenceService.MergeHighPerformanceValue("GpuPreference=2;") == null, "GPU-08 already 2 -> null");
+        Expect(GpuPreferenceService.MergeHighPerformanceValue("GpuPreference=1;") == null, "GPU-09 preserves explicit 1");
+
+        Console.WriteLine("[VK/GPU] VulkanProbeService, DXVK log analysis & GpuPreferenceService checks OK");
+    }
+
     private static int Main()
     {
         TestLnch01UpdateSecurityChecks();
@@ -403,6 +508,7 @@ internal static class Program
         TestLnch12ApplyToGameFilesPreservesMonitor();
         TestLnch16SanitizeJsonSecrets();
         TestLnch20InstallDirChangeRequiresVerify();
+        TestVulkanProbeAndDxvkDiagnostics();
 
         if (_failed == 0)
         {

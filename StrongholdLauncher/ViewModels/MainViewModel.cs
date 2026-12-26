@@ -255,9 +255,12 @@ public sealed partial class MainViewModel : ObservableObject
     private string _cpuTierBadge = "SSE2";
     public string CpuTierBadge { get => _cpuTierBadge; private set => SetProperty(ref _cpuTierBadge, value); }
     public string DetectedCpuTierLabel { get; }
-    public string PrereqBadgeText { get; }
-    public string PrereqDetailText { get; }
-    public bool PrereqsAllOk { get; }
+    private string _prereqBadgeText = "همه پیش‌نیازها آماده";
+    public string PrereqBadgeText { get => _prereqBadgeText; private set => SetProperty(ref _prereqBadgeText, value); }
+    private string _prereqDetailText = "";
+    public string PrereqDetailText { get => _prereqDetailText; private set => SetProperty(ref _prereqDetailText, value); }
+    private bool _prereqsAllOk;
+    public bool PrereqsAllOk { get => _prereqsAllOk; private set => SetProperty(ref _prereqsAllOk, value); }
     public string LauncherVersionText => $"v{LauncherUpdater.CurrentVersion}";
 
     // Game state & progress
@@ -304,6 +307,13 @@ public sealed partial class MainViewModel : ObservableObject
     // AV Alert Modal
     private bool _isAvAlertOpen;
     private string _avAlertDetails = "";
+
+    // GPU / Vulkan Driver Alert Modal
+    private bool _isGpuDriverAlertOpen;
+    private string _gpuDriverAlertTitle = "⚠ درایور کارت گرافیک قدیمی یا ناسازگار است";
+    private string _gpuDriverAlertDetails = "";
+    private bool _bypassGpuDriverCheckOnce;
+    private bool _gpuDriverAlertCanForceLaunch = true;
 
     // Game Settings Modal (opened directly from Home action bar)
     private bool _isGameSettingsModalOpen;
@@ -388,6 +398,9 @@ public sealed partial class MainViewModel : ObservableObject
     public AsyncRelayCommand InstallFromReleaseNotesCommand { get; }
     public RelayCommand ExitAppCommand { get; }
     public RelayCommand DismissAvAlertCommand { get; }
+    public RelayCommand DismissGpuDriverAlertCommand { get; }
+    public RelayCommand RecheckGpuDriverCommand { get; }
+    public AsyncRelayCommand LaunchIgnoringGpuDriverCommand { get; }
     public AsyncRelayCommand RefreshCommand { get; }
     public RelayCommand OpenGameSettingsModalCommand { get; }
     public RelayCommand CloseGameSettingsModalCommand { get; }
@@ -518,14 +531,8 @@ public sealed partial class MainViewModel : ObservableObject
             CpuTier.Avx2 => "AVX2",
             _ => "SSE2"
         };
-        PrereqsAllOk = Hardware.HasVc2010X86 && Hardware.HasD3dx9_41 && Hardware.HasD3dx9_43 && Hardware.VulkanAvailable;
-        PrereqBadgeText = PrereqsAllOk ? "همه پیش‌نیازها آماده" : "نیازمند بررسی";
-        PrereqDetailText = string.Join("  •  ", new[]
-        {
-            Hardware.HasVc2010X86 ? "VC++ ✓" : "VC++ ✕",
-            (Hardware.HasD3dx9_41 && Hardware.HasD3dx9_43) ? "DX9 ✓" : "DX9 ✕",
-            Hardware.VulkanAvailable ? "Vulkan ✓" : "Vulkan ✕"
-        });
+        UpdatePrereqDisplay();
+        _gameCrashMonitor.DxvkNoAdapterDetected += OnDxvkNoAdapterDetected;
 
         // Populate settings bindings
         _settingServerUrl = Settings.ServerBaseUrl;
@@ -574,6 +581,15 @@ public sealed partial class MainViewModel : ObservableObject
         InstallFromReleaseNotesCommand = new AsyncRelayCommand(InstallFromReleaseNotesAsync);
         ExitAppCommand = new RelayCommand(() => Application.Current.Shutdown());
         DismissAvAlertCommand = new RelayCommand(() => IsAvAlertOpen = false);
+        DismissGpuDriverAlertCommand = new RelayCommand(() => IsGpuDriverAlertOpen = false);
+        RecheckGpuDriverCommand = new RelayCommand(RecheckGpuAndVulkan);
+        LaunchIgnoringGpuDriverCommand = new AsyncRelayCommand(async () =>
+        {
+            IsGpuDriverAlertOpen = false;
+            _bypassGpuDriverCheckOnce = true;
+            try { await LaunchGameAsync(); }
+            finally { _bypassGpuDriverCheckOnce = false; }
+        });
         RefreshCommand = new AsyncRelayCommand(InitializeOnlineAsync);
         OpenGameSettingsModalCommand = new RelayCommand(OpenGameSettingsModal);
         CloseGameSettingsModalCommand = new RelayCommand(() => IsGameSettingsModalOpen = false);
@@ -1023,6 +1039,10 @@ public sealed partial class MainViewModel : ObservableObject
 
     public bool IsAvAlertOpen { get => _isAvAlertOpen; set => SetProperty(ref _isAvAlertOpen, value); }
     public string AvAlertDetails { get => _avAlertDetails; set => SetProperty(ref _avAlertDetails, value); }
+    public bool IsGpuDriverAlertOpen { get => _isGpuDriverAlertOpen; set => SetProperty(ref _isGpuDriverAlertOpen, value); }
+    public string GpuDriverAlertTitle { get => _gpuDriverAlertTitle; set => SetProperty(ref _gpuDriverAlertTitle, value); }
+    public string GpuDriverAlertDetails { get => _gpuDriverAlertDetails; set => SetProperty(ref _gpuDriverAlertDetails, value); }
+    public bool GpuDriverAlertCanForceLaunch { get => _gpuDriverAlertCanForceLaunch; set => SetProperty(ref _gpuDriverAlertCanForceLaunch, value); }
     public bool IsGameInstalled => _isGameInstalled;
     public bool IsGameSettingsModalOpen { get => _isGameSettingsModalOpen; set => SetProperty(ref _isGameSettingsModalOpen, value); }
     public string GameTitle { get => _gameTitle; set => SetProperty(ref _gameTitle, value); }
@@ -1804,6 +1824,16 @@ public sealed partial class MainViewModel : ObservableObject
             ShowAvBlockedAlert(missing);
             return false;
         }
+        // Check real Vulkan 1.3 + DXVK 3.x extension compatibility before launching when DXVK (d3d9.dll) is present.
+        var hasDxvk = File.Exists(Path.Combine(Settings.GameInstallDir, "d3d9.dll"));
+        if (!_bypassGpuDriverCheckOnce && hasDxvk && Hardware.VulkanReport is { IsCompatible: false } vkReport)
+        {
+            ShowGpuDriverAlert(vkReport.UserMessageFa ?? "درایور کارت گرافیک شما برای موتور گرافیکی بازی قدیمی است.", canForceLaunch: true);
+            StatusMessage = "برای اجرای بازی ابتدا درایور کارت گرافیک خود را آپدیت کنید.";
+            return false;
+        }
+        // Best-effort Windows Graphics Settings safeguard: force High performance GPU on hybrid/multi-GPU laptops.
+        GpuPreferenceService.EnsureHighPerformancePreference(exePath, Hardware.Gpus);
         // Ensure Defender exclusions are in place before the game exe runs (no-op if already done).
         await DefenderExclusionService.TryAddExclusionsAsync(Settings.GameInstallDir);
         try
@@ -2240,6 +2270,72 @@ public sealed partial class MainViewModel : ObservableObject
         AvAlertDetails = $"فایل(های) زیر در دسترس نیستند یا توسط آنتی‌ویروس/Windows Security مسدود یا حذف شده‌اند:\n\n{filesText}\n\n" +
                          $"لطفاً تاریخچه محافظت (Protection History) آنتی‌ویروس خود را بررسی کنید و اگر به فایل‌ها اطمینان دارید، مسیر پوشه بازی را به‌صورت دستی در آنتی‌ویروس خود استثنا کنید، سپس دکمه «بررسی و تعمیر» را بزنید.";
         IsAvAlertOpen = true;
+    }
+
+    private void UpdatePrereqDisplay()
+    {
+        var vkOk = Hardware.VulkanAvailable;
+        var baseOk = Hardware.HasVc2010X86 && Hardware.HasD3dx9_41 && Hardware.HasD3dx9_43;
+        PrereqsAllOk = baseOk && vkOk;
+        PrereqBadgeText = PrereqsAllOk
+            ? "همه پیش‌نیازها آماده"
+            : (!vkOk && baseOk && Hardware.VulkanReport?.HasOnlyOutdatedDriverIssue == true
+                ? "نیازمند آپدیت درایور"
+                : "نیازمند بررسی");
+        var vkLabel = Hardware.VulkanReport?.StatusBadgeText ?? (vkOk ? "Vulkan ✓" : "Vulkan ✕");
+        PrereqDetailText = string.Join("  •  ", new[]
+        {
+            Hardware.HasVc2010X86 ? "VC++ ✓" : "VC++ ✕",
+            (Hardware.HasD3dx9_41 && Hardware.HasD3dx9_43) ? "DX9 ✓" : "DX9 ✕",
+            vkLabel
+        });
+    }
+
+    private void ShowGpuDriverAlert(string details, bool canForceLaunch)
+    {
+        GpuDriverAlertTitle = "⚠ درایور کارت گرافیک قدیمی یا ناسازگار است";
+        GpuDriverAlertDetails = details;
+        GpuDriverAlertCanForceLaunch = canForceLaunch;
+        IsGpuDriverAlertOpen = true;
+    }
+
+    private void RecheckGpuAndVulkan()
+    {
+        var fresh = _hwService.Detect();
+        Hardware.Gpus = fresh.Gpus;
+        Hardware.VulkanReport = fresh.VulkanReport;
+        Hardware.HasVulkan64Loader = fresh.HasVulkan64Loader;
+        Hardware.HasVulkan32Loader = fresh.HasVulkan32Loader;
+        Hardware.VulkanAvailable = fresh.VulkanAvailable;
+        Hardware.HasVc2010X86 = fresh.HasVc2010X86;
+        Hardware.HasD3dx9_41 = fresh.HasD3dx9_41;
+        Hardware.HasD3dx9_43 = fresh.HasD3dx9_43;
+        UpdatePrereqDisplay();
+
+        if (Hardware.VulkanAvailable)
+        {
+            IsGpuDriverAlertOpen = false;
+            StatusMessage = "بررسی مجدد موفق بود — کارت گرافیک و Vulkan آماده اجرا هستند!";
+        }
+        else
+        {
+            GpuDriverAlertDetails = Hardware.VulkanReport?.UserMessageFa
+                ?? "هنوز کارت گرافیک سازگار با Vulkan 1.3 شناسایی نشد. لطفاً درایور کارت گرافیک را آپدیت کنید.";
+        }
+    }
+
+    private void OnDxvkNoAdapterDetected(string detail)
+    {
+        var msg = Hardware.VulkanReport is { IsCompatible: false, UserMessageFa: { Length: > 0 } existingMsg }
+            ? existingMsg
+            : "موتور گرافیکی بازی (DXVK v3.1.1) هیچ کارت گرافیک سازگار با Vulkan 1.3 پیدا نکرد و بازی بسته شد." +
+              (!string.IsNullOrWhiteSpace(detail) ? $"\n\nجزئیات: {detail}" : string.Empty) +
+              "\n\nراه‌حل: درایور کارت گرافیک اصلی خود (NVIDIA / AMD / Intel) را به آخرین نسخه رسمی آپدیت کنید (برای NVIDIA شاخه 575 به بالا پیشنهاد می‌شود) و دوباره بازی را اجرا نمایید.";
+        Application.Current?.Dispatcher.InvokeAsync(() =>
+        {
+            ShowGpuDriverAlert(msg, canForceLaunch: false);
+            StatusMessage = "اجرای بازی متوقف شد — درایور کارت گرافیک نیاز به آپدیت دارد.";
+        });
     }
 
     // --- Gallery / Compare ---
