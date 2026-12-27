@@ -284,6 +284,20 @@ public sealed class ApiClient : IDisposable
         public List<string> CollectUsers { get; set; } = [];
         public List<string> CollectDevices { get; set; } = [];
         public bool AutoAnomalies { get; set; } = true;
+
+        // Optional one-shot forensic session fields (backward-compatible with older servers).
+        public string? DiagSessionId { get; set; }
+        public string? Reason { get; set; }
+        public bool? ForceD3dDiag { get; set; }
+        public bool? CaptureScreenshots { get; set; }
+        public bool? AutoBisect { get; set; }
+        public bool? BlackScreenDetect { get; set; }
+        public bool? FlickerDetect { get; set; }
+        /// <summary>
+        /// Optional temporary single-session override: "none", "compat_dxvk", "safe_shaders",
+        /// "safe_ui", "no_lock_bypass", "no_fastpost", "vanilla_hooks".
+        /// </summary>
+        public string? BisectMode { get; set; }
     }
 
     public async Task<DiagnosticsPolicyDto?> GetDiagnosticsPolicyAsync(CancellationToken ct = default)
@@ -298,6 +312,40 @@ public sealed class ApiClient : IDisposable
         catch
         {
             return null;
+        }
+    }
+
+    public async Task<bool> SendDiagCaptureAsync(
+        string metaJson,
+        IReadOnlyList<(string FileName, string ContentType, byte[] Bytes)> files,
+        CancellationToken ct = default)
+    {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(30));
+        try
+        {
+            using var form = new MultipartFormDataContent();
+            form.Add(new StringContent(metaJson, System.Text.Encoding.UTF8, "application/json"), "meta");
+            foreach (var (fileName, contentType, bytes) in files)
+            {
+                var content = new ByteArrayContent(bytes);
+                content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
+                form.Add(content, "files", fileName);
+            }
+            using var resp = await Http.PostAsync($"{BaseUrl}/api/telemetry/diag-capture", form, timeoutCts.Token).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+            {
+                TelemetryService.Instance.LogLocalOnly("warning", "game", "forensic_upload_http",
+                    $"diag-capture upload failed: HTTP {(int)resp.StatusCode} {resp.ReasonPhrase} (files={files.Count})");
+                return false;
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            TelemetryService.Instance.LogLocalOnly("warning", "game", "forensic_upload_error",
+                $"diag-capture upload threw exception (files={files.Count})", ex);
+            return false;
         }
     }
 

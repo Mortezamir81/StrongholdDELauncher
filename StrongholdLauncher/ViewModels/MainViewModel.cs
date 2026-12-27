@@ -1639,6 +1639,11 @@ public sealed partial class MainViewModel : ObservableObject
                     ? _hwRecommendation.Preset
                     : Settings.SelectedGraphicsPreset;
                 var startupTier = _hwService.ResolveEffectiveTier(Settings.SelectedCpuTier, Hardware);
+                PowerModeService.RestorePreviousMode(onlyIfGameNotRunning: true);
+                DiagSessionService.CleanupStaleOnStartup(Settings.GameInstallDir);
+                _ = DiagSessionService.TryRecoverPendingOnStartupAsync(
+                    _api, Settings.GameInstallDir, Hardware, Settings.InstalledGameVersion,
+                    _session?.Username, TelemetryService.Instance.DeviceId);
                 PerfTelemetryService.TryUploadPendingOnStartup(
                     _api, Settings.GameInstallDir, Hardware, startupTier,
                     Settings.SelectedGraphicsPreset, startupPreset, _hwRecommendation,
@@ -1862,13 +1867,40 @@ public sealed partial class MainViewModel : ObservableObject
             SyncReplayRuntimeConfig();
             var launchUtc = DateTime.UtcNow;
             var isSim = IsDevMode && IsDevSimActive;
-            if (!isSim) PerfTelemetryService.ClearStaleBeforeLaunch(Settings.GameInstallDir);
-            var proc = Process.Start(new ProcessStartInfo
+            DiagSessionContext diagCtx = new();
+            if (!isSim)
             {
-                FileName = exePath,
-                WorkingDirectory = Settings.GameInstallDir,
-                UseShellExecute = true
-            });
+                PerfTelemetryService.ClearStaleBeforeLaunch(Settings.GameInstallDir);
+                diagCtx = await DiagSessionService.PrepareBeforeLaunchAsync(
+                    _api, Settings.GameInstallDir, _session?.Username, TelemetryService.Instance.DeviceId);
+                if (diagCtx.Armed)
+                {
+                    TelemetryService.Instance.LogLocalOnly("info", "game", "forensic_armed",
+                        $"Forensic session armed: id='{diagCtx.SessionId}' bisect='{diagCtx.BisectMode}' reason='{diagCtx.Reason}'");
+                }
+            }
+            PowerModeService.ActivatePerformanceMode();
+            Process? proc = null;
+            try
+            {
+                proc = Process.Start(new ProcessStartInfo
+                {
+                    FileName = exePath,
+                    WorkingDirectory = Settings.GameInstallDir,
+                    UseShellExecute = false
+                });
+            }
+            catch (System.ComponentModel.Win32Exception wex) when (wex.NativeErrorCode == 740)
+            {
+                TelemetryService.Instance.LogLocalOnly("info", "game", "launch_elevate_fallback",
+                    "Falling back to UseShellExecute=true due to ERROR_ELEVATION_REQUIRED");
+                proc = Process.Start(new ProcessStartInfo
+                {
+                    FileName = exePath,
+                    WorkingDirectory = Settings.GameInstallDir,
+                    UseShellExecute = true
+                });
+            }
             if (proc != null)
             {
                 if (isSim && _activeDevAffinityMask != 0)
@@ -1878,7 +1910,9 @@ public sealed partial class MainViewModel : ObservableObject
                 _gameCrashMonitor.MonitorGameProcess(
                     proc, Settings.GameInstallDir, Settings.InstalledGameVersion, launchUtc, Hardware,
                     fetchPolicy: ct => _api.GetDiagnosticsPolicyAsync(ct),
-                    username: _session?.Username);
+                    username: _session?.Username,
+                    api: _api,
+                    diagCtx: diagCtx);
                 if (!isSim)
                 {
                     var effPreset = Settings.SelectedGraphicsPreset == GraphicsPresetId.Auto
@@ -1892,12 +1926,24 @@ public sealed partial class MainViewModel : ObservableObject
                         Settings.InstalledGameVersion, launchUtc);
                 }
             }
+            else
+            {
+                TelemetryService.Instance.LogLocalOnly("warning", "game", "launch_proc_null",
+                    $"Process.Start returned null for '{exePath}'; using name-based exit monitor fallback (diagArmed={diagCtx.Armed})");
+                _gameCrashMonitor.MonitorGameByNameFallback(
+                    Settings.GameInstallDir, Settings.InstalledGameVersion, launchUtc, Hardware,
+                    fetchPolicy: ct => _api.GetDiagnosticsPolicyAsync(ct),
+                    username: _session?.Username,
+                    api: _api,
+                    diagCtx: diagCtx);
+            }
             StatusMessage = "بازی اجرا شد. از بازی لذت ببرید!";
             return true;
         }
         catch (IOException ex) when (ex.Message.Contains("sh2perf.asi", StringComparison.OrdinalIgnoreCase) ||
                                      ex.Message.Contains("d3d9.dll", StringComparison.OrdinalIgnoreCase))
         {
+            PowerModeService.RestorePreviousMode(onlyIfGameNotRunning: true);
             TelemetryService.Instance.LogLocalOnly("warning", "launcher", "launch_file_busy",
                 "sh2perf.asi or d3d9.dll was locked during launch (likely previous game process still open/closing)", ex);
             StatusMessage = "بازی قبلی هنوز باز است یا کامل بسته نشده؛ چند لحظه صبر کنید و دوباره اجرا را بزنید.";
@@ -1905,6 +1951,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex) when (DownloadEngine.IsAvBlockException(ex))
         {
+            PowerModeService.RestorePreviousMode(onlyIfGameNotRunning: true);
             TelemetryService.Instance.ReportException(
                 ex, "launcher", "av_blocked", "error",
                 "Windows/AV blocked StrongholdLegends.exe launch",
@@ -1914,6 +1961,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            PowerModeService.RestorePreviousMode(onlyIfGameNotRunning: true);
             TelemetryService.Instance.ReportException(
                 ex, "launcher", "launch_error", "error",
                 "Failed to launch StrongholdLegends.exe",

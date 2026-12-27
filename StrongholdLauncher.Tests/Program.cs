@@ -904,6 +904,156 @@ internal static class Program
         }
     }
 
+    private static void TestForensicDiagnostics()
+    {
+        var tmpDir = Path.Combine(Path.GetTempPath(), "shl_forensic_test_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            // 1) Backward-compatible DiagnosticsPolicyDto deserialization (old server payload without new fields)
+            var oldJson = """{"collectAll":false,"collectUsers":["ali"],"collectDevices":["dev1"],"autoAnomalies":true}""";
+            var oldDto = System.Text.Json.JsonSerializer.Deserialize<ApiClient.DiagnosticsPolicyDto>(
+                oldJson, new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            Expect(oldDto != null && oldDto.CollectUsers.Contains("ali") && oldDto.BisectMode == null && oldDto.ForceD3dDiag == null,
+                "FOR-01 old DiagnosticsPolicyDto JSON deserializes cleanly");
+
+            // 2) Targeted policy writes diag_session.json + temporary compat dxvk.conf backup/restore
+            var confPath = Path.Combine(tmpDir, "dxvk.conf");
+            var origConf = "d3d9.customVendorId = 1002\r\nd3d9.forceSampleRateShading = True\r\ndxvk.useRawSsbo = True\r\n";
+            File.WriteAllText(confPath, origConf);
+            var targeted = new ApiClient.DiagnosticsPolicyDto
+            {
+                CollectUsers = ["morteza"],
+                DiagSessionId = "sess_01",
+                Reason = "snow_flicker",
+                BisectMode = "compat_dxvk",
+                ForceD3dDiag = true,
+                CaptureScreenshots = true,
+                AutoBisect = true
+            };
+            var untargetedCtx = DiagSessionService.PrepareFromPolicy(tmpDir, targeted, "other", "dev999");
+            Expect(!untargetedCtx.Armed && !File.Exists(Path.Combine(tmpDir, DiagSessionService.SessionFileName)),
+                "FOR-02 non-targeted user leaves zero diag_session.json (zero overhead)");
+
+            var ctx = DiagSessionService.PrepareFromPolicy(tmpDir, targeted, "Morteza", "dev999");
+            Expect(ctx.Armed && ctx.AppliedCompatDxvkConf &&
+                   File.Exists(Path.Combine(tmpDir, DiagSessionService.SessionFileName)) &&
+                   File.Exists(Path.Combine(tmpDir, DiagSessionService.DxvkBackupName)),
+                "FOR-03 targeted user arms diag_session.json and backs up dxvk.conf");
+            var compatConf = File.ReadAllText(confPath);
+            Expect(compatConf.Contains("# [diag compat] d3d9.customVendorId = 1002") &&
+                   compatConf.Contains("d3d9.forceSampleRateShading = False") &&
+                   compatConf.Contains("dxvk.useRawSsbo = False"),
+                "FOR-04 compat_dxvk disables vendor spoof, forceSRS, and rawSSBO");
+
+            DiagSessionService.CleanupStaleOnStartup(tmpDir);
+            Expect(!File.Exists(Path.Combine(tmpDir, DiagSessionService.SessionFileName)) &&
+                   !File.Exists(Path.Combine(tmpDir, DiagSessionService.DxvkBackupName)) &&
+                   File.ReadAllText(confPath) == origConf,
+                "FOR-05 cleanup restores exact original dxvk.conf and removes diag_session.json");
+
+            // 3) Forensic anomaly extraction (black screen, flicker, DPI fail, click mismatch, cross-thread lock bypass, TDR 4101)
+            var sampleJson = """
+                {
+                  "env": { "dpi_set_ok": false, "dxvk_conf_mismatch": "v2.4.1 with v3-only keys" },
+                  "counters": { "cross_thread_while_bypass": 3, "nan_vsconst": 1, "hr_errors": 2 },
+                  "ui": { "fallback_matches": 4, "table_full": true, "clicks": [ { "raw": [100, 100], "client": [125, 100] } ] },
+                  "events": [ { "tag": "ss_mask_fallback_savedrt", "detail": "x" }, { "tag": "fastpost_quad_fallback", "detail": "y" } ],
+                  "black_screens": [ { "frame": 120 } ],
+                  "glitches": [ { "frame": 420 } ]
+                }
+                """;
+            var fakeTdr = new List<DiagSessionService.SystemHealthEvent>
+            {
+                new(DateTime.UtcNow, "Display", 4101, "Warning", "Driver nvlddmkm stopped responding"),
+                new(DateTime.UtcNow, "Microsoft-Windows-WHEA-Logger", 18, "Error", "Hardware error")
+            };
+            var anom = DiagSessionService.ExtractForensicAnomalies(sampleJson, fakeTdr);
+            foreach (var expected in new[]
+            {
+                "GPU_TDR_4101_RECENT", "WHEA_HARDWARE_ERROR", "BLACK_SCREEN_DETECTED", "VISUAL_FLICKER_DETECTED",
+                "DPI_AWARENESS_FAILED", "DXVK_CONF_V2_MISMATCH", "CROSS_THREAD_WITH_LOCK_BYPASS",
+                "NAN_VSCONST_DETECTED", "D3D_HRESULT_ERRORS", "UI_FALLBACK_MATCH_USED",
+                "UI_SCALE_TABLE_FULL", "UI_CLICK_MISMATCH", "SS_MASK_SAVEDRT_FALLBACK", "FASTPOST_FAILED"
+            })
+            {
+                Expect(anom.Contains(expected), $"FOR-06 missing expected anomaly tag '{expected}'");
+            }
+
+            // 4) Diff heatmap highlights changed pixels vividly and dims unchanged pixels
+            int w = 4, h = 4, stride = 12;
+            var a = new byte[stride * h];
+            var b = new byte[stride * h];
+            a[0] = 100; a[1] = 100; a[2] = 100; // unchanged
+            b[0] = 100; b[1] = 100; b[2] = 100;
+            a[3] = 0;   a[4] = 0;   a[5] = 0;   // changed strongly
+            b[3] = 200; b[4] = 200; b[5] = 200;
+            var heat = DiagSessionService.BuildDiffHeatmapBgr24(a, b, w, h, stride);
+            Expect(heat[5] > 180 && heat[4] == 0 && heat[2] < 40,
+                "FOR-07 diff heatmap highlights flickering pixel and dims static background");
+
+            // 5) Startup cleanup preserves pending diag_session.json when forensic_report.json exists
+            var recDir = Path.Combine(tmpDir, "recovery");
+            Directory.CreateDirectory(Path.Combine(recDir, DiagSessionService.CaptureDirName));
+            File.WriteAllText(Path.Combine(recDir, DiagSessionService.SessionFileName),
+                """{"session_id":"rec_01","reason":"missed_exit","bisect_mode":"safe_ui"}""");
+            File.WriteAllText(Path.Combine(recDir, DiagSessionService.CaptureDirName, DiagSessionService.ReportFileName),
+                """{"session_id":"rec_01","glitches":[]}""");
+            DiagSessionService.CleanupStaleOnStartup(recDir);
+            Expect(File.Exists(Path.Combine(recDir, DiagSessionService.SessionFileName)),
+                "FOR-08 CleanupStaleOnStartup preserves diag_session.json when forensic_report.json is pending");
+            var loadedCtx = DiagSessionService.LoadPendingContext(recDir);
+            Expect(loadedCtx.Armed && loadedCtx.SessionId == "rec_01" && loadedCtx.Reason == "missed_exit" && loadedCtx.BisectMode == "safe_ui",
+                "FOR-09 LoadPendingContext restores session metadata from pending diag_session.json");
+
+            Console.WriteLine("[FOR] Forensic diagnostics & auto-bisect unit tests OK");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
+    }
+
+    private static void TestPowerModeService()
+    {
+        var balanced = new Guid("381b4222-f694-41f0-9685-ff5bb260df2e");
+        var p1 = PowerModeService.ComputeActivationPlan(balanced, Guid.Empty);
+        Expect(p1.SetHighPerfScheme && p1.SetMaxPerfOverlay,
+            "PWR-01 Balanced scheme + default overlay requests both High Performance and Best Performance overlay");
+
+        var p2 = PowerModeService.ComputeActivationPlan(PowerModeService.HighPerformanceSchemeGuid, PowerModeService.MaxPerformanceOverlayGuid);
+        Expect(!p2.SetHighPerfScheme && !p2.SetMaxPerfOverlay,
+            "PWR-02 Already on High Performance + Best Performance makes no change");
+
+        var p3 = PowerModeService.ComputeActivationPlan(PowerModeService.UltimatePerformanceSchemeGuid, null);
+        Expect(!p3.SetHighPerfScheme && !p3.SetMaxPerfOverlay,
+            "PWR-03 Ultimate Performance is never downgraded");
+
+        var tmp = Path.Combine(Path.GetTempPath(), "shl_pwr_test_" + Guid.NewGuid().ToString("N")[..8] + ".json");
+        try
+        {
+            var saved = new PowerModeService.SavedPowerState
+            {
+                OriginalSchemeGuid = balanced.ToString("D"),
+                OriginalOverlayGuid = Guid.Empty.ToString("D"),
+                AppliedScheme = true,
+                AppliedOverlay = true,
+                SavedUtc = DateTime.UtcNow
+            };
+            PowerModeService.SaveState(tmp, saved);
+            var loaded = PowerModeService.LoadState(tmp);
+            Expect(loaded != null && loaded.OriginalSchemeGuid == balanced.ToString("D") && loaded.AppliedScheme && loaded.AppliedOverlay,
+                "PWR-04 power_restore.json round-trips cleanly");
+            PowerModeService.DeleteState(tmp);
+            Expect(!File.Exists(tmp), "PWR-05 DeleteState removes recovery file");
+        }
+        finally
+        {
+            PowerModeService.DeleteState(tmp);
+        }
+        Console.WriteLine("[PWR] PowerModeService unit tests OK");
+    }
+
     private static int Main()
     {
         TestLnch01UpdateSecurityChecks();
@@ -920,6 +1070,8 @@ internal static class Program
         TestGameDiagnosticsService();
         TestBaselineGraphicsXmlDefaults();
         TestRemasterStabilityFixes();
+        TestForensicDiagnostics();
+        TestPowerModeService();
 
         if (_failed == 0)
         {

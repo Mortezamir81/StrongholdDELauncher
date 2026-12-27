@@ -560,6 +560,7 @@ public static class GameDiagnosticsService
         AppendSmartLog(sb, "sh2perf_p2.log", Path.Combine(gameDir, "sh2perf_p2.log"), Sh2HighlightRx, 25, 40, 18_000);
         AppendSmartLog(sb, "StrongholdLegends_d3d9.log", Path.Combine(gameDir, "StrongholdLegends_d3d9.log"), DxvkHighlightRx, 35, 35, 30_000);
         AppendFileTailSection(sb, "freeze_report.log (tail)", Path.Combine(gameDir, "freeze_report.log"), 12_000);
+        AppendFileSection(sb, "diag_capture/forensic_report.json", Path.Combine(gameDir, DiagSessionService.CaptureDirName, DiagSessionService.ReportFileName), 24_000);
 
         var errTail = TelemetryService.ReadTailSafe(TelemetryService.ErrorLogPath, 8_000);
         if (!string.IsNullOrWhiteSpace(errTail))

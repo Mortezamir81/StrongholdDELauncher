@@ -96,9 +96,13 @@ public sealed class GameCrashMonitorService
         DateTime launchUtc,
         HardwareProfile? hw = null,
         Func<CancellationToken, Task<ApiClient.DiagnosticsPolicyDto?>>? fetchPolicy = null,
-        string? username = null)
+        string? username = null,
+        ApiClient? api = null,
+        DiagSessionContext? diagCtx = null)
     {
         var preFreezeLen = GetFileLengthSafe(Path.Combine(gameDir, "freeze_report.log"));
+        int procId = 0;
+        try { procId = proc.Id; } catch { }
         _ = Task.Run(async () =>
         {
             try
@@ -107,11 +111,14 @@ public sealed class GameCrashMonitorService
                 var durationSec = Math.Max(0, (DateTime.UtcNow - launchUtc).TotalSeconds);
                 int exitCode;
                 try { exitCode = proc.ExitCode; } catch { exitCode = 0; }
+                TelemetryService.Instance.LogLocalOnly("info", "game", "game_exit_detected",
+                    $"Game exit observed: pid={procId} exitCode={exitCode} dur={durationSec:0.0}s diagArmed={diagCtx?.Armed == true}");
+                PowerModeService.RestorePreviousMode(onlyIfGameNotRunning: true);
 
                 // Give OS / DXVK / sh2perf.asi / WER a moment to flush log files and event logs
                 await Task.Delay(700).ConfigureAwait(false);
 
-                await AnalyzeAndReportSessionAsync(gameDir, gameVersion, launchUtc, exitCode, durationSec, preFreezeLen, hw, fetchPolicy, username).ConfigureAwait(false);
+                await AnalyzeAndReportSessionAsync(gameDir, gameVersion, launchUtc, exitCode, durationSec, preFreezeLen, hw, fetchPolicy, username, api, diagCtx).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -120,6 +127,45 @@ public sealed class GameCrashMonitorService
             finally
             {
                 try { proc.Dispose(); } catch { }
+            }
+        });
+    }
+
+    public void MonitorGameByNameFallback(
+        string gameDir,
+        string gameVersion,
+        DateTime launchUtc,
+        HardwareProfile? hw = null,
+        Func<CancellationToken, Task<ApiClient.DiagnosticsPolicyDto?>>? fetchPolicy = null,
+        string? username = null,
+        ApiClient? api = null,
+        DiagSessionContext? diagCtx = null)
+    {
+        var preFreezeLen = GetFileLengthSafe(Path.Combine(gameDir, "freeze_report.log"));
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                bool sawRunning = false;
+                for (int i = 0; i < 20; i++)
+                {
+                    if (IsGameRunning()) { sawRunning = true; break; }
+                    await Task.Delay(750).ConfigureAwait(false);
+                }
+                while (IsGameRunning())
+                {
+                    await Task.Delay(1000).ConfigureAwait(false);
+                }
+                var durationSec = Math.Max(0, (DateTime.UtcNow - launchUtc).TotalSeconds);
+                TelemetryService.Instance.LogLocalOnly("info", "game", "game_exit_detected_fallback",
+                    $"Game exit observed via name fallback: sawRunning={sawRunning} dur={durationSec:0.0}s diagArmed={diagCtx?.Armed == true}");
+                PowerModeService.RestorePreviousMode(onlyIfGameNotRunning: true);
+                await Task.Delay(700).ConfigureAwait(false);
+                await AnalyzeAndReportSessionAsync(gameDir, gameVersion, launchUtc, exitCode: 0, durationSec, preFreezeLen, hw, fetchPolicy, username, api, diagCtx).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                TelemetryService.Instance.LogLocalOnly("warning", "game", "monitor_fallback_error", "Game fallback process monitor failed", ex);
             }
         });
     }
@@ -275,7 +321,8 @@ public sealed class GameCrashMonitorService
 
     private async Task AnalyzeAndReportSessionAsync(
         string gameDir, string gameVersion, DateTime launchUtc, int exitCode, double durationSec, long preFreezeLen,
-        HardwareProfile? hw, Func<CancellationToken, Task<ApiClient.DiagnosticsPolicyDto?>>? fetchPolicy, string? username)
+        HardwareProfile? hw, Func<CancellationToken, Task<ApiClient.DiagnosticsPolicyDto?>>? fetchPolicy, string? username,
+        ApiClient? api = null, DiagSessionContext? diagCtx = null)
     {
         var sh2Path = Path.Combine(gameDir, "sh2perf.log");
         var sh2P2Path = Path.Combine(gameDir, "sh2perf_p2.log");
@@ -299,6 +346,14 @@ public sealed class GameCrashMonitorService
         var d3d9Analysis = d3d9Updated ? AnalyzeDxvkLogFile(d3d9Path) : (HasError: false, NoAdapter: false, Detail: (string?)null);
         var d3d9HasErr = d3d9Analysis.HasError;
 
+        bool forensicArmed = diagCtx?.Armed == true;
+        if (forensicArmed || File.Exists(Path.Combine(gameDir, DiagSessionService.CaptureDirName, DiagSessionService.ReportFileName)))
+        {
+            await DiagSessionService.FinalizeAndUploadAsync(
+                api, gameDir, hw, gameVersion, username, TelemetryService.Instance.DeviceId,
+                durationSec, exitCode, diagCtx ?? new DiagSessionContext()).ConfigureAwait(false);
+        }
+
         var (events, maxRecId) = QueryWindowsCrashEvents(launchUtc.AddSeconds(-5), 0);
 
         bool abnormalExit = exitCode != 0;
@@ -311,7 +366,7 @@ public sealed class GameCrashMonitorService
         {
             // Clean exit: strictly after game exits (and only if no other StrongholdLegends.exe instance is running),
             // check dashboard Diagnostics Policy and silent anomaly detection. Zero network impact during gameplay/MP!
-            if (!IsGameRunning())
+            if (!forensicArmed && !IsGameRunning())
                 await TryReportSessionDiagnosticsAsync(gameDir, gameVersion, durationSec, sh2Updated, d3d9Updated, hw, fetchPolicy, username).ConfigureAwait(false);
             UpdateWatermarks(sh2Snap, sh2P2Snap, d3d9Snap, freezePath, freezeLen, maxRecId);
             return;
