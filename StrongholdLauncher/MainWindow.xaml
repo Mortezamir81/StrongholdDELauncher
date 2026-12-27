@@ -2980,10 +2980,16 @@
 
             <!-- MANDATORY LAUNCHER UPDATE BLOCKING MODAL -->
             <Grid Grid.Row="1" Background="#F006090F" Visibility="{Binding ShowMandatoryLauncherModal, Converter={StaticResource BoolToVis}}">
-                <Border Width="520" VerticalAlignment="Center" HorizontalAlignment="Center"
-                        Background="#111722" BorderBrush="#DC2626" BorderThickness="1.3" CornerRadius="16" Padding="28,24">
-                    <StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                <Border Width="540" MaxHeight="600" Margin="0,18" VerticalAlignment="Center" HorizontalAlignment="Center"
+                        Background="#111722" BorderBrush="#DC2626" BorderThickness="1.3" CornerRadius="16" Padding="28,22">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,14">
                             <Border Width="44" Height="44" CornerRadius="12" Background="#2E1216" BorderBrush="#EF4444" BorderThickness="1" Margin="0,0,14,0">
                                 <TextBlock Text="!" FontSize="24" FontWeight="Bold" Foreground="#FCA5A5" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>
@@ -2998,70 +3004,78 @@
                             </StackPanel>
                         </StackPanel>
 
-                        <Border Background="#0B1018" BorderBrush="#233046" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,0,0,16">
-                            <StackPanel>
-                                <TextBlock Text="تغییرات این نسخه:" FontSize="12" FontWeight="SemiBold" Foreground="#93C5FD" Margin="0,0,0,8" />
-                                <ItemsControl ItemsSource="{Binding LauncherUpdateNotes}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding StringFormat='•  {0}'}" FontSize="12" Foreground="#CBD5E1" Margin="0,3" TextWrapping="Wrap" LineHeight="20" />
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </StackPanel>
+                        <Border Grid.Row="1" Background="#0B1018" BorderBrush="#233046" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,0,0,16">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Grid.Row="0" Text="تغییرات این نسخه:" FontSize="12" FontWeight="SemiBold" Foreground="#93C5FD" Margin="0,0,0,8" />
+                                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="260" Padding="0,0,6,0">
+                                    <ItemsControl ItemsSource="{Binding LauncherUpdateNotes}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding StringFormat='•  {0}'}" FontSize="12" Foreground="#CBD5E1" Margin="0,3" TextWrapping="Wrap" LineHeight="20" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </Grid>
                         </Border>
 
-                        <Border Background="#0B1018" BorderBrush="#233E68" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,0,0,14"
-                                Visibility="{Binding IsApplyingLauncherUpdate, Converter={StaticResource BoolToVis}}">
-                            <StackPanel>
-                                <Grid Margin="0,0,0,8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="{Binding LauncherUpdateStageText}" FontSize="12" FontWeight="SemiBold" Foreground="#BAE6FD" />
-                                    <TextBlock Grid.Column="1" Text="{Binding LauncherUpdatePercentText}" FontSize="12.5" FontWeight="Bold" Foreground="#60A5FA" FlowDirection="LeftToRight" />
-                                </Grid>
-                                <ProgressBar Style="{StaticResource SapphireProgressBar}" Height="9"
-                                             Value="{Binding LauncherUpdateProgressPercent, Mode=OneWay}"
-                                             Maximum="100"
-                                             IsIndeterminate="{Binding LauncherUpdateIsIndeterminate, Mode=OneWay}"
-                                             Margin="0,0,0,8" />
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="{Binding LauncherUpdateSpeedText}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" FlowDirection="LeftToRight" HorizontalAlignment="Left" />
-                                    <TextBlock Grid.Column="1" Text="{Binding LauncherUpdateBytesText}" FontSize="11.5" Foreground="#E2E8F0" FlowDirection="LeftToRight" />
-                                </Grid>
-                            </StackPanel>
-                        </Border>
+                        <StackPanel Grid.Row="2">
+                            <Border Background="#0B1018" BorderBrush="#233E68" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,0,0,14"
+                                    Visibility="{Binding IsApplyingLauncherUpdate, Converter={StaticResource BoolToVis}}">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="{Binding LauncherUpdateStageText}" FontSize="12" FontWeight="SemiBold" Foreground="#BAE6FD" />
+                                        <TextBlock Grid.Column="1" Text="{Binding LauncherUpdatePercentText}" FontSize="12.5" FontWeight="Bold" Foreground="#60A5FA" FlowDirection="LeftToRight" />
+                                    </Grid>
+                                    <ProgressBar Style="{StaticResource SapphireProgressBar}" Height="9"
+                                                 Value="{Binding LauncherUpdateProgressPercent, Mode=OneWay}"
+                                                 Maximum="100"
+                                                 IsIndeterminate="{Binding LauncherUpdateIsIndeterminate, Mode=OneWay}"
+                                                 Margin="0,0,0,8" />
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="{Binding LauncherUpdateSpeedText}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" FlowDirection="LeftToRight" HorizontalAlignment="Left" />
+                                        <TextBlock Grid.Column="1" Text="{Binding LauncherUpdateBytesText}" FontSize="11.5" Foreground="#E2E8F0" FlowDirection="LeftToRight" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
 
-                        <TextBlock Text="{Binding LauncherUpdateError}" FontSize="12" Foreground="#F87171" TextWrapping="Wrap" Margin="0,0,0,12">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Visibility" Value="Visible" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding LauncherUpdateError}" Value="">
-                                            <Setter Property="Visibility" Value="Collapsed" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
+                            <TextBlock Text="{Binding LauncherUpdateError}" FontSize="12" Foreground="#F87171" TextWrapping="Wrap" Margin="0,0,0,12">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding LauncherUpdateError}" Value="">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
 
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="12" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Height="42" Padding="18,0" Content="بستن برنامه" Command="{Binding ExitAppCommand}" />
-                            <Button Grid.Column="3" Style="{StaticResource PrimaryButton}" Height="42" MinWidth="188" Content="{Binding LauncherUpdateButtonLabel}" Command="{Binding ApplyLauncherUpdateCommand}" />
-                        </Grid>
-                    </StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="12" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Height="42" Padding="18,0" Content="بستن برنامه" Command="{Binding ExitAppCommand}" />
+                                <Button Grid.Column="3" Style="{StaticResource PrimaryButton}" Height="42" MinWidth="188" Content="{Binding LauncherUpdateButtonLabel}" Command="{Binding ApplyLauncherUpdateCommand}" />
+                            </Grid>
+                        </StackPanel>
+                    </Grid>
                 </Border>
             </Grid>
         </Grid>
