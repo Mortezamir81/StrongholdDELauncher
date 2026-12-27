@@ -168,20 +168,116 @@ public sealed class GameConfigService
     {
         if (!File.Exists(dxvkConfPath) || tier == DxvkTier.None) return;
         var content = File.ReadAllText(dxvkConfPath);
+        var eol = content.Contains("\r\n") ? "\r\n" : "\n";
         var targetKey = tier == DxvkTier.V2_4 ? "d3d9.cachedDynamicBuffers" : "d3d9.cachedWriteOnlyBuffers";
-        var otherKey = tier == DxvkTier.V2_4 ? "d3d9.cachedWriteOnlyBuffers" : "d3d9.cachedDynamicBuffers";
-        var updated = content;
+        var lines = content.Replace("\r\n", "\n").Split('\n').ToList();
+        bool trailingEmpty = lines.Count > 0 && lines[^1].Length == 0;
+        if (trailingEmpty) lines.RemoveAt(lines.Count - 1);
 
-        var rxOther = new Regex($@"^([ \t]*){Regex.Escape(otherKey)}[ \t]*=[^\r\n]*\r?$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
-        if (rxOther.IsMatch(updated))
-            updated = rxOther.Replace(updated, $"$1{targetKey} = True");
-        else if (!Regex.IsMatch(updated, $@"^[ \t]*{Regex.Escape(targetKey)}[ \t]*=[^\r\n]*\r?$", RegexOptions.Multiline | RegexOptions.IgnoreCase))
+        var rxActiveCache = new Regex(@"^([ \t]*)d3d9\.(?:cachedWriteOnlyBuffers|cachedDynamicBuffers)[ \t]*=.*$", RegexOptions.IgnoreCase);
+        bool inserted = false;
+        var outLines = new List<string>(lines.Count + 1);
+        foreach (var line in lines)
         {
-            var eol = updated.Contains("\r\n") ? "\r\n" : "\n";
-            if (updated.Length > 0 && !updated.EndsWith('\n')) updated += eol;
-            updated += $"{targetKey} = True{eol}";
+            var m = rxActiveCache.Match(line);
+            if (m.Success)
+            {
+                if (!inserted)
+                {
+                    outLines.Add($"{m.Groups[1].Value}{targetKey} = True");
+                    inserted = true;
+                }
+                // Drop any additional/duplicate active cached*Buffers lines.
+                continue;
+            }
+            outLines.Add(line);
         }
+        if (!inserted)
+            outLines.Add($"{targetKey} = True");
 
+        var updated = string.Join(eol, outLines) + (trailingEmpty ? eol : string.Empty);
+        if (!string.Equals(updated, content, StringComparison.Ordinal))
+            File.WriteAllText(dxvkConfPath, updated, new UTF8Encoding(false));
+    }
+
+    public static bool EnsureCompleteSh2PerfIni(string gameDir)
+    {
+        if (string.IsNullOrWhiteSpace(gameDir) || !Directory.Exists(gameDir)) return false;
+        var iniPath = Path.Combine(gameDir, "sh2perf.ini");
+        var orig = File.Exists(iniPath) ? File.ReadAllText(iniPath) : string.Empty;
+        var updated = orig;
+
+        static string EnsureKey(string text, string sec, string key, string defaultVal)
+            => GetIniValue(text, sec, key) == null ? SetIniValue(text, sec, key, defaultVal) : text;
+
+        updated = EnsureKey(updated, "modelcache", "enabled", "0");
+        updated = EnsureKey(updated, "lazytextures", "enabled", "0");
+        updated = EnsureKey(updated, "diagnostics", "resources", "0");
+        updated = EnsureKey(updated, "diagnostics", "freezewatch", "0");
+        updated = EnsureKey(updated, "diagnostics", "slowtextures", "0");
+        updated = EnsureKey(updated, "preload", "textures", "1");
+        updated = EnsureKey(updated, "preload", "audio", "1");
+        updated = EnsureKey(updated, "uicache", "enabled", "1");
+        updated = EnsureKey(updated, "uicache", "preload", "1");
+        updated = EnsureKey(updated, "uiscale", "enabled", "1");
+        updated = EnsureKey(updated, "uitext", "vcenterfix", "1");
+        updated = EnsureKey(updated, "engine", "decouple", "1");
+        updated = EnsureKey(updated, "engine", "fastpost", "1");
+        updated = EnsureKey(updated, "textureswap", "enabled", "1");
+        updated = EnsureKey(updated, "hotreload", "enabled", "1");
+        updated = EnsureKey(updated, "shortcuts", "enabled", "1");
+        updated = EnsureKey(updated, "shadercache", "enabled", "1");
+
+        if (string.Equals(updated, orig, StringComparison.Ordinal)) return false;
+        var tmp = iniPath + ".tmp";
+        File.WriteAllText(tmp, updated, new UTF8Encoding(false));
+        File.Move(tmp, iniPath, overwrite: true);
+        return true;
+    }
+
+    public static bool SetSafeShadowsOff(string gameDir)
+    {
+        if (string.IsNullOrWhiteSpace(gameDir) || !Directory.Exists(gameDir)) return false;
+        var iniPath = Path.Combine(gameDir, "sh2perf.ini");
+        var orig = File.Exists(iniPath) ? File.ReadAllText(iniPath) : string.Empty;
+        var updated = SetIniValue(orig, "graphics", "ss_mode", "0");
+        if (string.Equals(updated, orig, StringComparison.Ordinal)) return false;
+        var tmp = iniPath + ".tmp";
+        File.WriteAllText(tmp, updated, new UTF8Encoding(false));
+        File.Move(tmp, iniPath, overwrite: true);
+        return true;
+    }
+
+    public static bool SetNativeD3d9Mode(string gameDir, bool enableNative)
+    {
+        if (string.IsNullOrWhiteSpace(gameDir) || !Directory.Exists(gameDir)) return false;
+        var d3d9Path = Path.Combine(gameDir, "d3d9.dll");
+        var backupDir = Path.Combine(gameDir, "_remaster", "dxvk");
+        var backupPath = Path.Combine(backupDir, "d3d9_active_backup.bin");
+        if (enableNative)
+        {
+            if (!File.Exists(d3d9Path)) return true;
+            Directory.CreateDirectory(backupDir);
+            File.Copy(d3d9Path, backupPath, overwrite: true);
+            File.Delete(d3d9Path);
+            return true;
+        }
+        else
+        {
+            if (File.Exists(d3d9Path)) return true;
+            if (!File.Exists(backupPath)) return false;
+            File.Copy(backupPath, d3d9Path, overwrite: true);
+            return true;
+        }
+    }
+
+    public static void DisableCustomVendorIdSpoof(string dxvkConfPath)
+    {
+        if (!File.Exists(dxvkConfPath)) return;
+        var content = File.ReadAllText(dxvkConfPath);
+        var rx = new Regex(@"^([ \t]*)d3d9\.customVendorId[ \t]*=[ \t]*1002[ \t]*(\r?)$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+        if (!rx.IsMatch(content)) return;
+        var updated = rx.Replace(content, "$1# d3d9.customVendorId = 1002$2");
         if (!string.Equals(updated, content, StringComparison.Ordinal))
             File.WriteAllText(dxvkConfPath, updated, new UTF8Encoding(false));
     }

@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Net.Security;
+using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using StrongholdLauncher.Core.Models;
@@ -553,7 +554,8 @@ public sealed class ApiClient : IDisposable
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
             PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
             EnableMultipleHttp2Connections = true,
-            ConnectTimeout = TimeSpan.FromSeconds(20)
+            ConnectTimeout = TimeSpan.FromSeconds(20),
+            ConnectCallback = ConnectWithDnsResilienceAsync
         };
 
         if (s.AllowInsecureLocalhostDev)
@@ -581,6 +583,153 @@ public sealed class ApiClient : IDisposable
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         client.DefaultRequestHeaders.UserAgent.ParseAdd("StrongholdLegendsLauncher/1.0");
         return client;
+    }
+
+    private static readonly HttpClient DohHttp = new(new SocketsHttpHandler
+    {
+        ConnectTimeout = TimeSpan.FromSeconds(3),
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(3)
+    };
+
+    internal static bool IsPublicIpv4(IPAddress ip)
+    {
+        if (ip.AddressFamily != AddressFamily.InterNetwork) return false;
+        var b = ip.GetAddressBytes();
+        if (b[0] is 0 or 10 or 127) return false;
+        if (b[0] == 100 && b[1] >= 64 && b[1] <= 127) return false; // CGNAT
+        if (b[0] == 169 && b[1] == 254) return false;               // Link-local
+        if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return false;  // RFC1918
+        if (b[0] == 192 && b[1] == 168) return false;               // RFC1918
+        if (b[0] >= 224) return false;                              // Multicast / reserved
+        return true;
+    }
+
+    internal static IPAddress[] ParseDohIpv4Response(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("Answer", out var ans) || ans.ValueKind != JsonValueKind.Array)
+                return [];
+            var list = new List<IPAddress>();
+            foreach (var item in ans.EnumerateArray())
+            {
+                if (item.TryGetProperty("type", out var t) && t.GetInt32() != 1) continue; // A record
+                if (!item.TryGetProperty("data", out var d)) continue;
+                var s = d.GetString();
+                if (!string.IsNullOrWhiteSpace(s) && IPAddress.TryParse(s, out var ip) && IsPublicIpv4(ip))
+                    list.Add(ip);
+            }
+            return [.. list];
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    private static bool IsTransientDnsError(SocketException ex)
+        => ex.SocketErrorCode is SocketError.HostNotFound or SocketError.NoData or SocketError.TryAgain or SocketError.NoRecovery;
+
+    private static async Task<IPAddress[]> ResolveWithDohFallbackAsync(string host, CancellationToken ct)
+    {
+        var endpoints = new[]
+        {
+            $"https://8.8.8.8/resolve?name={Uri.EscapeDataString(host)}&type=A",
+            $"https://1.1.1.1/dns-query?name={Uri.EscapeDataString(host)}&type=A"
+        };
+        foreach (var ep in endpoints)
+        {
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, ep);
+                req.Headers.Accept.ParseAdd("application/dns-json");
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                cts.CancelAfter(TimeSpan.FromSeconds(3));
+                using var resp = await DohHttp.SendAsync(req, cts.Token).ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode) continue;
+                var body = await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+                var ips = ParseDohIpv4Response(body);
+                if (ips.Length > 0) return ips;
+            }
+            catch { }
+        }
+        return [];
+    }
+
+    private static async ValueTask<Stream> ConnectWithDnsResilienceAsync(SocketsHttpConnectionContext ctx, CancellationToken ct)
+    {
+        var host = ctx.DnsEndPoint.Host;
+        var port = ctx.DnsEndPoint.Port;
+        IPAddress[] candidates;
+
+        if (IPAddress.TryParse(host, out var literal))
+        {
+            candidates = [literal];
+        }
+        else
+        {
+            SocketException? lastDnsErr = null;
+            candidates = [];
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                try
+                {
+                    var all = await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false);
+                    var v4 = all.Where(a => a.AddressFamily == AddressFamily.InterNetwork).ToArray();
+                    var v6 = all.Where(a => a.AddressFamily == AddressFamily.InterNetworkV6).ToArray();
+                    candidates = [.. v4, .. v6];
+                    if (candidates.Length > 0) break;
+                }
+                catch (SocketException ex) when (IsTransientDnsError(ex))
+                {
+                    lastDnsErr = ex;
+                    if (attempt == 0)
+                        await Task.Delay(200, ct).ConfigureAwait(false);
+                }
+            }
+
+            if (candidates.Length == 0 && lastDnsErr != null &&
+                !host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+            {
+                var dohIps = await ResolveWithDohFallbackAsync(host, ct).ConfigureAwait(false);
+                if (dohIps.Length > 0)
+                {
+                    candidates = dohIps;
+                    TelemetryService.Instance.LogLocalOnly("warning", "network", "dns_doh_fallback",
+                        $"System DNS failed ({lastDnsErr.SocketErrorCode}) for {host}; resolved {dohIps.Length} IPv4 via DoH.");
+                }
+                else
+                {
+                    throw lastDnsErr;
+                }
+            }
+            else if (candidates.Length == 0)
+            {
+                throw lastDnsErr ?? new SocketException((int)SocketError.HostNotFound);
+            }
+        }
+
+        Exception? lastConnectErr = null;
+        foreach (var ip in candidates)
+        {
+            var socket = new Socket(ip.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                await socket.ConnectAsync(ip, port, ct).ConfigureAwait(false);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch (Exception ex)
+            {
+                socket.Dispose();
+                lastConnectErr = ex;
+                if (ct.IsCancellationRequested) throw;
+            }
+        }
+        throw lastConnectErr ?? new SocketException((int)SocketError.HostUnreachable);
     }
 
     public void Dispose() => Http.Dispose();

@@ -535,6 +535,7 @@ public sealed partial class MainViewModel : ObservableObject
         };
         UpdatePrereqDisplay();
         _gameCrashMonitor.DxvkNoAdapterDetected += OnDxvkNoAdapterDetected;
+        _gameCrashMonitor.SafeModeFallbackSuggested += OnSafeModeFallbackSuggested;
 
         // Populate settings bindings
         _settingServerUrl = Settings.ServerBaseUrl;
@@ -1829,9 +1830,15 @@ public sealed partial class MainViewModel : ObservableObject
             ShowAvBlockedAlert(missing);
             return false;
         }
-        // Check real Vulkan / DXVK compatibility before launching when DXVK (d3d9.dll) is present.
-        var hasDxvk = File.Exists(Path.Combine(Settings.GameInstallDir, "d3d9.dll"));
+        // Check real Vulkan / DXVK compatibility and auto-switch non-Vulkan GPUs (e.g. Radeon HD 5450) to Native D3D9.
         var effectiveDxvkTier = ResolveEffectiveDxvkTier(Hardware.VulkanReport, Settings.GameInstallDir);
+        var isNoVulkan = effectiveDxvkTier == DxvkTier.None && IsNoVulkanSystem(Hardware.VulkanReport);
+        if (isNoVulkan)
+            GameConfigService.SetNativeD3d9Mode(Settings.GameInstallDir, enableNative: true);
+        else if (effectiveDxvkTier != DxvkTier.None)
+            GameConfigService.SetNativeD3d9Mode(Settings.GameInstallDir, enableNative: false);
+
+        var hasDxvk = File.Exists(Path.Combine(Settings.GameInstallDir, "d3d9.dll"));
         if (!_bypassGpuDriverCheckOnce && hasDxvk && effectiveDxvkTier == DxvkTier.None && Hardware.VulkanReport != null)
         {
             ShowGpuDriverAlert(Hardware.VulkanReport.UserMessageFa ?? "درایور کارت گرافیک شما برای موتور گرافیکی بازی قدیمی است.", canForceLaunch: true);
@@ -1844,12 +1851,12 @@ public sealed partial class MainViewModel : ObservableObject
         await DefenderExclusionService.TryAddExclusionsAsync(Settings.GameInstallDir);
         try
         {
+            GameConfigService.EnsureCompleteSh2PerfIni(Settings.GameInstallDir);
+            if (Settings.ForceSafeShadowsOff)
+                GameConfigService.SetSafeShadowsOff(Settings.GameInstallDir);
+
             var effTier = _hwService.ResolveEffectiveTier(Settings.SelectedCpuTier, Hardware);
-            GameConfigService.ApplyCpuVariantIfPresent(Settings.GameInstallDir, effTier);
-            var targetDxvk = effectiveDxvkTier != DxvkTier.None ? effectiveDxvkTier
-                : (Hardware.VulkanReport?.IsDxvk24Compatible == true ? DxvkTier.V2_4 : DxvkTier.None);
-            if (targetDxvk != DxvkTier.None)
-                GameConfigService.ApplyDxvkVariantIfPresent(Settings.GameInstallDir, targetDxvk);
+            ApplyEffectiveRendererRuntime(Settings.GameInstallDir, effTier, effectiveDxvkTier, isNoVulkan);
             SyncDisplayConfigIfInstalled(syncResolution: false);
             SyncRemoteRelayIfAuto();
             SyncReplayRuntimeConfig();
@@ -1998,9 +2005,8 @@ public sealed partial class MainViewModel : ObservableObject
                 DownloadEngine.ClearResumeState(installDir);
                 OnPropertyChanged(nameof(ShowProgressBar));
                 var effTierOk = _hwService.ResolveEffectiveTier(Settings.SelectedCpuTier, Hardware);
-                GameConfigService.ApplyCpuVariantIfPresent(installDir, effTierOk);
                 var dxvkOkTier = ResolveEffectiveDxvkTier(Hardware.VulkanReport, installDir);
-                if (dxvkOkTier != DxvkTier.None) GameConfigService.ApplyDxvkVariantIfPresent(installDir, dxvkOkTier);
+                ApplyEffectiveRendererRuntime(installDir, effTierOk, dxvkOkTier, dxvkOkTier == DxvkTier.None && IsNoVulkanSystem(Hardware.VulkanReport));
                 UpdatePrereqDisplay();
                 ProgressPercent = 100;
                 StatusMessage = "تمام فایل‌های بازی سالم و به‌روز هستند!";
@@ -2025,11 +2031,10 @@ public sealed partial class MainViewModel : ObservableObject
             _settingsStore.Save(Settings);
             OnPropertyChanged(nameof(ShowProgressBar));
 
-            // Immediately activate the CPU-optimal sh2perf.asi variant (SSE2 / AVX2 / AVX-512) and best DXVK variant after install/update
+            // Immediately activate the CPU-optimal sh2perf.asi variant (SSE2 / AVX2 / AVX-512) and best DXVK / Native D3D9 variant after install/update
             var effTierAfter = _hwService.ResolveEffectiveTier(Settings.SelectedCpuTier, Hardware);
-            GameConfigService.ApplyCpuVariantIfPresent(installDir, effTierAfter);
             var dxvkAfterTier = ResolveEffectiveDxvkTier(Hardware.VulkanReport, installDir);
-            if (dxvkAfterTier != DxvkTier.None) GameConfigService.ApplyDxvkVariantIfPresent(installDir, dxvkAfterTier);
+            ApplyEffectiveRendererRuntime(installDir, effTierAfter, dxvkAfterTier, dxvkAfterTier == DxvkTier.None && IsNoVulkanSystem(Hardware.VulkanReport));
             UpdatePrereqDisplay();
             AutoApplyGraphicsIfFirstTime();
 
@@ -2292,6 +2297,38 @@ public sealed partial class MainViewModel : ObservableObject
         IsAvAlertOpen = true;
     }
 
+    private bool IsLowVramOrCompatibilityNative()
+    {
+        var best = GraphicsPresetService.SelectBestGpu(Hardware);
+        if (best != null && best.DedicatedVramBytes > 0 && best.DedicatedVramBytes <= 1050L * 1024L * 1024L)
+            return true;
+        return _hwRecommendation.Preset == GraphicsPresetId.Potato;
+    }
+
+    private void ApplyEffectiveRendererRuntime(string gameDir, CpuTier effTier, DxvkTier effectiveDxvkTier, bool isNoVulkan)
+    {
+        GameConfigService.ApplyCpuVariantIfPresent(gameDir, effTier);
+        bool lowVram = IsLowVramOrCompatibilityNative();
+        if (isNoVulkan)
+        {
+            GameConfigService.SetNativeD3d9Mode(gameDir, enableNative: true);
+            GraphicsPresetService.ApplySafeFallbackOverrides(gameDir, isNativeD3d9: true, isLegacyAmd: IsAmdOnlySystem(), isLowVram: lowVram);
+            return;
+        }
+        var targetDxvk = effectiveDxvkTier != DxvkTier.None ? effectiveDxvkTier
+            : (Hardware.VulkanReport?.IsDxvk24Compatible == true ? DxvkTier.V2_4 : DxvkTier.None);
+        if (targetDxvk != DxvkTier.None)
+        {
+            GameConfigService.SetNativeD3d9Mode(gameDir, enableNative: false);
+            GameConfigService.ApplyDxvkVariantIfPresent(gameDir, targetDxvk);
+        }
+        var isNativeNow = !File.Exists(Path.Combine(gameDir, "d3d9.dll"));
+        if (isNativeNow)
+            GraphicsPresetService.ApplySafeFallbackOverrides(gameDir, isNativeD3d9: true, isLegacyAmd: IsAmdOnlySystem(), isLowVram: lowVram);
+        else if (targetDxvk == DxvkTier.V2_4 && IsAmdOnlySystem())
+            GraphicsPresetService.ApplySafeFallbackOverrides(gameDir, isNativeD3d9: false, isLegacyAmd: true);
+    }
+
     internal static DxvkTier ResolveEffectiveDxvkTier(VulkanCompatibilityReport? report, string gameDir)
     {
         if (report == null) return DxvkTier.V3_1;
@@ -2301,14 +2338,43 @@ public sealed partial class MainViewModel : ObservableObject
         return DxvkTier.None;
     }
 
+    internal static bool IsNoVulkanSystem(VulkanCompatibilityReport? report)
+    {
+        if (report == null || report.IsCompatible || report.IsDxvk24Compatible) return false;
+        if (!report.HasLoader32) return true;
+        return report.Devices.Count == 0 || report.Devices.All(d => !d.IsHardware);
+    }
+
+    private bool IsAmdOnlySystem()
+    {
+        if (Hardware.Gpus.Count == 0) return false;
+        return Hardware.Gpus.Any(g => g.VendorId == 0x1002) && !Hardware.Gpus.Any(g => g.VendorId == 0x10DE);
+    }
+
+    private void OnSafeModeFallbackSuggested(string reasonCode, string detail)
+    {
+        Application.Current?.Dispatcher.InvokeAsync(() =>
+        {
+            if (!Settings.ForceSafeShadowsOff)
+            {
+                Settings.ForceSafeShadowsOff = true;
+                _settingsStore.Save(Settings);
+            }
+            try { GameConfigService.SetSafeShadowsOff(Settings.GameInstallDir); } catch { }
+            StatusMessage = "برای جلوگیری از کرش درایور AMD، سایه‌های پیشرفته برای اجرای بعدی خودکار خاموش شدند.";
+            TelemetryService.Instance.LogLocalOnly("warning", "game", "safe_mode_fallback", $"{reasonCode}: {detail}");
+        });
+    }
+
     private void UpdatePrereqDisplay()
     {
         var effDxvk = ResolveEffectiveDxvkTier(Hardware.VulkanReport, Settings.GameInstallDir);
-        var vkOk = effDxvk != DxvkTier.None;
         var baseOk = Hardware.HasVc2010X86 && Hardware.HasD3dx9_41 && Hardware.HasD3dx9_43;
+        var noVulkanNative = effDxvk == DxvkTier.None && IsNoVulkanSystem(Hardware.VulkanReport);
+        var vkOk = effDxvk != DxvkTier.None || noVulkanNative;
         PrereqsAllOk = baseOk && vkOk;
         PrereqBadgeText = PrereqsAllOk
-            ? "همه پیش‌نیازها آماده"
+            ? (noVulkanNative ? "آماده (DirectX 9)" : "همه پیش‌نیازها آماده")
             : (!vkOk && baseOk && Hardware.VulkanReport?.HasOnlyOutdatedDriverIssue == true
                 ? "نیازمند آپدیت درایور"
                 : "نیازمند بررسی");
@@ -2316,7 +2382,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             DxvkTier.V2_4 => "Vulkan 1.3 (Compat) ✓",
             DxvkTier.V3_1 => Hardware.VulkanReport?.StatusBadgeText ?? "Vulkan ✓",
-            _ => Hardware.VulkanReport?.StatusBadgeText ?? "Vulkan ✕"
+            _ => noVulkanNative ? "DirectX 9 Native ✓" : (Hardware.VulkanReport?.StatusBadgeText ?? "Vulkan ✕")
         };
         PrereqDetailText = string.Join("  •  ", new[]
         {
@@ -2352,6 +2418,11 @@ public sealed partial class MainViewModel : ObservableObject
             IsGpuDriverAlertOpen = false;
             StatusMessage = "بررسی مجدد موفق بود — کارت گرافیک و Vulkan آماده اجرا هستند!";
         }
+        else if (IsNoVulkanSystem(Hardware.VulkanReport))
+        {
+            IsGpuDriverAlertOpen = false;
+            StatusMessage = "کارت گرافیک برای اجرای خودکار با DirectX 9 Native آماده است!";
+        }
         else
         {
             GpuDriverAlertDetails = Hardware.VulkanReport?.UserMessageFa
@@ -2363,7 +2434,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         var msg = Hardware.VulkanReport is { IsCompatible: false, UserMessageFa: { Length: > 0 } existingMsg }
             ? existingMsg
-            : "موتور گرافیکی بازی (DXVK v3.1.1) هیچ کارت گرافیک سازگار با Vulkan 1.3 پیدا نکرد و بازی بسته شد." +
+            : "موتور گرافیکی بازی (DXVK) هیچ کارت گرافیک سازگار با Vulkan 1.3 پیدا نکرد و بازی بسته شد." +
               (!string.IsNullOrWhiteSpace(detail) ? $"\n\nجزئیات: {detail}" : string.Empty) +
               "\n\nراه‌حل: درایور کارت گرافیک اصلی خود (NVIDIA / AMD / Intel) را به آخرین نسخه رسمی آپدیت کنید (برای NVIDIA شاخه 575 به بالا پیشنهاد می‌شود) و دوباره بازی را اجرا نمایید.";
         Application.Current?.Dispatcher.InvokeAsync(() =>
@@ -2646,9 +2717,9 @@ public sealed partial class MainViewModel : ObservableObject
                     severity: rep.Anomalies.Count > 0 ? "warning" : "info",
                     category: "user_diagnostics",
                     errorType: rep.Anomalies.Count > 0 ? $"MANUAL_{rep.Anomalies[0]}" : "MANUAL_REPORT",
-                    message: rep.Anomalies.Count > 0
+                    message: (rep.Anomalies.Count > 0
                         ? $"Manual diagnostic report (anomalies: {rep.AnomalySignature})."
-                        : "Manual diagnostic report submitted from launcher Settings.",
+                        : "Manual diagnostic report submitted from launcher Settings.") + $" [renderer={rep.RendererBackend}]",
                     logBundle: bundle,
                     bypassDedup: true);
             });

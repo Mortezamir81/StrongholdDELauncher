@@ -363,31 +363,31 @@ public sealed class GraphicsPresetService
             SsaaEnabled = false,
             SsMode = 0,
             SsV2 = false,
-            ShadowResolution = 512,
+            ShadowResolution = 1024,
             ShadowMode = 3,
             RtShadows = true,
             LightP1 = true,
-            LightV2 = false,
-            PostP2 = true,    // Keeps ACES + Bloom + CAS (~0.14 ms)
-            BloomMode = 3,
+            LightV2 = true,
+            PostP2 = true,    // Keeps ACES + CAS (~0.10 ms; Bloom off saves RT fillrate on DDR3 GPUs)
+            BloomMode = 0,
             TreeV2 = false,
-            TreeP3 = false,
+            TreeP3 = true,
             TreeV3 = false,
-            TreeNatural = true,
-            WaterP4 = false,
+            TreeNatural = false,
+            WaterP4 = true,
             WaterV2 = false,
-            CliffP5 = false,
+            CliffP5 = true,
             TerrainV2 = false,
             BldgNormalsV2 = true,
             NormalMode = 1,
-            ReliefP6 = false,
+            ReliefP6 = true,
             PomV2 = false,
             CastleWeather = false,
             HighLodMode = 0,
-            LodBias = -0.25f,
+            LodBias = 0.00f,
             NextGenEnabled = false,
             NextGenPreset = 0,
-            UiCacheKeepMb = 256,
+            UiCacheKeepMb = 128,
             AnimRate = 8,
             SkinningThreads = 0,
             MaxAvailableMemoryMb = 1536
@@ -476,6 +476,14 @@ public sealed class GraphicsPresetService
 
         if (vramMb > 0)
         {
+            if (vramMb <= 768 && chosen < GraphicsPresetId.Potato)
+            {
+                chosen = GraphicsPresetId.Potato;
+                profile = BuildPreset(chosen);
+                reason += " • محدودشده به‌دلیل حافظه گرافیکی ۵۱۲MB";
+            }
+            if (vramMb <= 1050)
+                profile.UiCacheKeepMb = Math.Min(profile.UiCacheKeepMb, 128);
             if (vramMb <= 2100)
                 profile.MaxAvailableMemoryMb = 1536;
             else if (vramMb <= 3200)
@@ -661,7 +669,17 @@ public sealed class GraphicsPresetService
             if (model >= 470) return 42;
             if (model >= 460) return 30;
         }
-        return vramGb >= 11 ? 86 : vramGb >= 7.5 ? 68 : vramGb >= 5.5 ? 54 : vramGb >= 3.5 ? 38 : 22;
+        var hd = Regex.Match(name, @"\bHD\s*(\d{4})\b");
+        if (hd.Success)
+        {
+            int model = int.Parse(hd.Groups[1].Value, CultureInfo.InvariantCulture);
+            if (model < 7000) return (model % 1000 <= 550) ? 10 : 14; // HD 2000-6000 (e.g. HD 5450 = Terascale)
+            if (model < 7700) return 18;
+            return 28;
+        }
+        if (name.Contains("RADEON R5")) return 12;
+        if (name.Contains("RADEON R7 240") || name.Contains("RADEON R7 250")) return 16;
+        return vramGb >= 11 ? 86 : vramGb >= 7.5 ? 68 : vramGb >= 5.5 ? 54 : vramGb >= 3.5 ? 38 : vramGb >= 1.5 ? 22 : 12;
     }
 
     public static List<SimulatedSpecOption> GetSimulatedProfiles()
@@ -722,6 +740,8 @@ public sealed class GraphicsPresetService
                 Make("Intel UHD 620 (1080p)", "Intel Core i5-8250U", 4, 4, 8, "Intel(R) UHD Graphics 620", 0x8086, 0x5917, 128, 1920, 1080, 60, CpuTier.Avx2)),
             new("potato_hd", "Compatibility — Intel HD 4600", "iGPU • 2C/4T • 6GB • 720p",
                 Make("Intel HD 4600 (720p)", "Intel Core i3-4005U", 2, 4, 6, "Intel(R) HD Graphics 4600", 0x8086, 0x0416, 128, 1280, 720, 60, CpuTier.Avx2)),
+            new("potato_hd5450", "Compatibility — ATI Radeon HD 5450 (512MB)", "512MB DDR3 • 2C/2T • 4GB • 1080p",
+                Make("HD 5450 (1080p)", "Intel Core 2 Duo E7500", 2, 2, 4, "ATI Radeon HD 5450", 0x1002, 0x68F9, 512, 1920, 1080, 60, CpuTier.Sse2)),
         ];
     }
 
@@ -808,6 +828,7 @@ public sealed class GraphicsPresetService
         bool syncResolutionToMonitor = false)
     {
         Directory.CreateDirectory(gameDir);
+        GameConfigService.EnsureCompleteSh2PerfIni(gameDir);
 
         // 1) sh2perf.ini
         var iniPath = Path.Combine(gameDir, "sh2perf.ini");
@@ -869,7 +890,8 @@ public sealed class GraphicsPresetService
         {
             var dx = File.ReadAllText(dxvkPath);
             var origDx = dx;
-            dx = SetDxvkOption(dx, "d3d9.forceSampleRateShading", p.ForceSampleRateShading ? "True" : "False");
+            bool effectiveSrs = p.ForceSampleRateShading && p.SsaaEnabled && p.MultiSamples >= 2;
+            dx = SetDxvkOption(dx, "d3d9.forceSampleRateShading", effectiveSrs ? "True" : "False");
             dx = SetDxvkOption(dx, "d3d9.maxAvailableMemory", Math.Clamp(p.MaxAvailableMemoryMb, 1024, 4096).ToString());
             dx = SetDxvkOption(dx, "d3d9.dpiAware", "False");
             if (devFpsCapOverride.HasValue)
@@ -884,6 +906,80 @@ public sealed class GraphicsPresetService
         // 3) Documents\Stronghold Legends\StrongholdLegends.GraphicsSettings.xml
         var xmlPath = xmlPathOverride ?? DefaultGraphicsXmlPath;
         ApplyGraphicsXml(xmlPath, p, monitorFallback, targetMonitor, refreshRateHz, syncResolutionToMonitor);
+    }
+
+    public static void ApplySafeFallbackOverrides(string gameDir, bool isNativeD3d9, bool isLegacyAmd, string? xmlPathOverride = null, bool isLowVram = false)
+    {
+        if (string.IsNullOrWhiteSpace(gameDir) || !Directory.Exists(gameDir)) return;
+        if (!isNativeD3d9 && !isLegacyAmd) return;
+
+        var iniPath = Path.Combine(gameDir, "sh2perf.ini");
+        var origIni = File.Exists(iniPath) ? File.ReadAllText(iniPath) : string.Empty;
+        var nextIni = GameConfigService.SetIniValue(origIni, "graphics", "ss_mode", "0");
+        if (isNativeD3d9)
+        {
+            nextIni = GameConfigService.SetIniValue(nextIni, "ssaa", "enabled", "0");
+            nextIni = GameConfigService.SetIniValue(nextIni, "uicache", "keepmb", isLowVram ? "128" : "256");
+            nextIni = GameConfigService.SetIniValue(nextIni, "uicache", "preload", "0");
+            nextIni = GameConfigService.SetIniValue(nextIni, "preload", "textures", "0");
+            nextIni = GameConfigService.SetIniValue(nextIni, "shadows", "resolution", "1024");
+            nextIni = GameConfigService.SetIniValue(nextIni, "textures", "lodbias", "0.00");
+            nextIni = GameConfigService.SetIniValue(nextIni, "graphics", "tree_v2", "0");
+            nextIni = GameConfigService.SetIniValue(nextIni, "graphics", "tree_natural", "0");
+            nextIni = GameConfigService.SetIniValue(nextIni, "graphics", "tree_v3", "0");
+            nextIni = GameConfigService.SetIniValue(nextIni, "graphics", "terrain_v2", "0");
+            nextIni = GameConfigService.SetIniValue(nextIni, "graphics", "pom_v2", "0");
+            nextIni = GameConfigService.SetIniValue(nextIni, "graphics", "castle_weather", "0");
+            nextIni = GameConfigService.SetIniValue(nextIni, "graphics", "water_v2", "0");
+            nextIni = GameConfigService.SetIniValue(nextIni, "graphics", "high_lod_mode", "0");
+            nextIni = GameConfigService.SetIniValue(nextIni, "graphics", "normal_mode", "1");
+            if (isLowVram)
+            {
+                nextIni = GameConfigService.SetIniValue(nextIni, "graphics", "bloom_mode", "0");
+                nextIni = GameConfigService.SetIniValue(nextIni, "graphics", "light_v2", "1");
+                nextIni = GameConfigService.SetIniValue(nextIni, "graphics", "relief_p6", "1");
+                nextIni = GameConfigService.SetIniValue(nextIni, "native", "low_vram", "1");
+            }
+        }
+        if (!string.Equals(nextIni, origIni, StringComparison.Ordinal))
+            WriteFileAtomic(iniPath, nextIni);
+
+        var dxvkPath = Path.Combine(gameDir, "dxvk.conf");
+        if (File.Exists(dxvkPath))
+        {
+            if (isLegacyAmd)
+                GameConfigService.DisableCustomVendorIdSpoof(dxvkPath);
+            if (isNativeD3d9)
+            {
+                var dx = File.ReadAllText(dxvkPath);
+                var nextDx = SetDxvkOption(dx, "d3d9.forceSampleRateShading", "False");
+                if (!string.Equals(nextDx, dx, StringComparison.Ordinal))
+                    WriteFileAtomic(dxvkPath, nextDx);
+            }
+        }
+
+        if (isNativeD3d9)
+        {
+            var xmlPath = xmlPathOverride ?? DefaultGraphicsXmlPath;
+            if (File.Exists(xmlPath))
+            {
+                try
+                {
+                    var doc = XDocument.Load(xmlPath);
+                    var root = doc.Root;
+                    if (root != null)
+                    {
+                        var ms = root.Element("multiSamples");
+                        if (ms == null) root.Add(new XElement("multiSamples", new XAttribute("value", 0)));
+                        else ms.SetAttributeValue("value", 0);
+                        var tmp = xmlPath + ".tmp";
+                        doc.Save(tmp);
+                        File.Move(tmp, xmlPath, overwrite: true);
+                    }
+                }
+                catch { }
+            }
+        }
     }
 
     public static void ApplyDisplayOnly(

@@ -487,6 +487,10 @@ public sealed class LauncherSettings
     public string SelectedMonitorDevice { get; set; } = string.Empty;
     /// <summary>Target refresh rate in Hz. 0 = auto match the selected monitor's desktop refresh rate.</summary>
     public int SelectedRefreshRate { get; set; } = 0;
+    /// <summary>When true, disables DXVK and launches using Windows native Direct3D 9 for non-Vulkan GPUs.</summary>
+    public bool UseNativeD3d9Fallback { get; set; } = false;
+    /// <summary>When true (set automatically after an amdvlk32 RESZ crash), forces [graphics] ss_mode=0 on launch.</summary>
+    public bool ForceSafeShadowsOff { get; set; } = false;
 
     /// <summary>IDs of server announcements already read by this user (drives the unread badge).</summary>
     public List<long> ReadAnnouncementIds { get; set; } = [];

@@ -21,7 +21,7 @@ public static class PerfTelemetryService
         "graphics", "ssaa", "textures", "shadows", "shadowmap", "shadowcull",
         "animation", "uicache", "skinning", "engine", "nextgen",
         "display", "modelcache", "preload", "lazytextures", "camera",
-        "diagnostics", "gameplay"
+        "diagnostics", "gameplay", "native"
     };
 
     private static readonly HashSet<string> AllowedAiKeys = new(StringComparer.OrdinalIgnoreCase)
@@ -219,6 +219,9 @@ public static class PerfTelemetryService
                 requestedMonitor = selectedMonitorDevice,
                 requestedRefreshHz = selectedRefreshRate,
                 displayMode,
+                d3d9Mode = diag.D3d9Mode,
+                rendererBackend = diag.RendererBackend,
+                dxvkVariant = diag.DxvkVariantMatched,
                 isPrimaryMonitor = targetMon?.IsPrimary ?? true,
                 targetMonitorIndex = targetMon?.Index ?? 1,
                 targetMonitorW = targetMon?.Width ?? hw.PrimaryMonitorWidth,
@@ -265,6 +268,10 @@ public static class PerfTelemetryService
                 uiScaleFirstRectScaled = diag.UiScaleFirstRectScaled,
                 uiScaleUnexpectedCode = diag.UiScaleUnexpectedCode,
                 uiScaleAtlases = diag.UiScaleAtlases.Take(16).ToDictionary(k => k.Key, v => v.Value),
+                d3d9Mode = diag.D3d9Mode,
+                rendererBackend = diag.RendererBackend,
+                dxvkVariant = diag.DxvkVariantMatched,
+                d3d9DllBytes = diag.D3d9Size,
                 dxvkVersion = diag.DxvkVersion,
                 dxvkAdapter = diag.DxvkAdapter,
                 dxvkDriver = diag.DxvkDriver,

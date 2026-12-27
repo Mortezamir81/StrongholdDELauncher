@@ -713,6 +713,197 @@ internal static class Program
         }
     }
 
+    private static void TestRemasterStabilityFixes()
+    {
+        var tmpDir = Path.Combine(Path.GetTempPath(), "shl_stab_fixes_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            // 1) UpdateDxvkConfForTier deduplicates multiple active cached*Buffers lines
+            var confPath = Path.Combine(tmpDir, "dxvk.conf");
+            File.WriteAllText(confPath, """
+                # d3d9.cachedDynamicBuffers = False
+                d3d9.cachedDynamicBuffers = True
+                d3d9.cachedWriteOnlyBuffers = True
+                d3d9.cachedDynamicBuffers = True
+                d3d9.customVendorId = 1002
+                d3d9.forceSampleRateShading = True
+                """);
+            GameConfigService.UpdateDxvkConfForTier(confPath, DxvkTier.V2_4);
+            var confAfter = File.ReadAllText(confPath);
+            int dynCount = System.Text.RegularExpressions.Regex.Matches(confAfter, @"(?im)^d3d9\.cachedDynamicBuffers\s*=").Count;
+            int woCount = System.Text.RegularExpressions.Regex.Matches(confAfter, @"(?im)^d3d9\.cachedWriteOnlyBuffers\s*=").Count;
+            Expect(dynCount == 1 && woCount == 0 && confAfter.Contains("# d3d9.cachedDynamicBuffers = False"),
+                $"FIX-01 UpdateDxvkConfForTier dedup failed (dyn={dynCount}, wo={woCount}):\n{confAfter}");
+
+            // 2) EnsureCompleteSh2PerfIni adds safe defaults without clobbering existing keys
+            var iniPath = Path.Combine(tmpDir, "sh2perf.ini");
+            File.WriteAllText(iniPath, """
+                [graphics]
+                ss_mode=2
+                [modelcache]
+                enabled=1
+                """);
+            Expect(GameConfigService.EnsureCompleteSh2PerfIni(tmpDir), "FIX-02 EnsureCompleteSh2PerfIni reports modified");
+            var iniAfter = File.ReadAllText(iniPath);
+            Expect(GameConfigService.GetIniValue(iniAfter, "modelcache", "enabled") == "1" &&
+                   GameConfigService.GetIniValue(iniAfter, "lazytextures", "enabled") == "0" &&
+                   GameConfigService.GetIniValue(iniAfter, "diagnostics", "resources") == "0" &&
+                   GameConfigService.GetIniValue(iniAfter, "diagnostics", "freezewatch") == "0" &&
+                   GameConfigService.GetIniValue(iniAfter, "uiscale", "enabled") == "1" &&
+                   GameConfigService.GetIniValue(iniAfter, "engine", "fastpost") == "1",
+                $"FIX-02 EnsureCompleteSh2PerfIni values wrong:\n{iniAfter}");
+            Expect(!GameConfigService.EnsureCompleteSh2PerfIni(tmpDir), "FIX-02 EnsureCompleteSh2PerfIni is idempotent");
+
+            // 3) Diagnostics: deduped driver string, SSAA_VK_HOOK_MISSED, INI_MISSING_CORE_SECTIONS, DXVK_DUPLICATE_CACHE_KEY, native mode
+            Expect(GameDiagnosticsService.FormatAdapterWithDriver("NVIDIA GeForce RTX 4070 SUPER (NVIDIA 616.92.0)", "NVIDIA 616.92.0")
+                   == "NVIDIA GeForce RTX 4070 SUPER (NVIDIA 616.92.0)",
+                "FIX-03 FormatAdapterWithDriver must not duplicate driver suffix");
+            Expect(GameDiagnosticsService.FormatAdapterWithDriver("NVIDIA GeForce RTX 2070 Super", "NVIDIA 621.47.0")
+                   == "NVIDIA GeForce RTX 2070 Super (NVIDIA 621.47.0)",
+                "FIX-03 FormatAdapterWithDriver appends missing driver suffix");
+
+            const string arianghSh2 = """
+                d3d9 mode: native (0 bytes)
+                ssaa: Vulkan selective sample-shading hook installed (iat=1 vkInst=0 vkDev=0 | trees=0.50 terrain=0.50 water=0.00 ffp=0.00 objects=0.00)
+                ssaa: WARNING - Vulkan hooks saw 0 calls
+                dxrenderer.dll texture loads: hooked, ui cache on
+                ui scale: on
+                """;
+            var repMiss = GameDiagnosticsService.AnalyzeLogTexts(arianghSh2, null, @"C:\Games\SHL");
+            GameDiagnosticsService.AnalyzeConfigTexts(repMiss, "[graphics]\nss_mode=2\n",
+                "d3d9.cachedDynamicBuffers = True\nd3d9.cachedDynamicBuffers = True\nd3d9.forceSampleRateShading = True\n");
+            Expect(repMiss.D3d9Mode == "native" &&
+                   repMiss.Anomalies.Contains("SSAA_VK_HOOK_MISSED") &&
+                   repMiss.Anomalies.Contains("INI_MISSING_CORE_SECTIONS") &&
+                   repMiss.Anomalies.Contains("DXVK_DUPLICATE_CACHE_KEY"),
+                $"FIX-04 new diagnostics mismatch: mode={repMiss.D3d9Mode} anomalies={repMiss.AnomalySignature}");
+
+            // 4) AMDVLK crash detection + Win7 exit code
+            Expect(GameCrashMonitorService.DescribeExitCode(unchecked((int)0xC0000139)) == "ENTRYPOINT_NOT_FOUND",
+                "FIX-05 0xC0000139 must map to ENTRYPOINT_NOT_FOUND");
+            Expect(GameCrashMonitorService.DetectAmdVlkShadowCrash(
+                "Faulting module name: amdvlk32.dll, version: 31.0.12027.9001",
+                "ssshadow: first active frame! ds=1920x1080 fmt=75 msaa=2",
+                out _), "FIX-06 DetectAmdVlkShadowCrash detects arshin signature");
+            Expect(!GameCrashMonitorService.DetectAmdVlkShadowCrash(
+                "Faulting module name: nvoglv32.dll",
+                "ssshadow: first active frame! ds=1920x1080 fmt=75 msaa=2",
+                out _), "FIX-06 DetectAmdVlkShadowCrash ignores NVIDIA crashes");
+
+            // 5) SetNativeD3d9Mode toggle & restore + ApplySafeFallbackOverrides
+            var d3d9Path = Path.Combine(tmpDir, "d3d9.dll");
+            var xmlPath = Path.Combine(tmpDir, "gfx.xml");
+            File.WriteAllText(d3d9Path, "fake-dxvk");
+            File.WriteAllText(xmlPath, "<graphicssettings><multiSamples value=\"3\" /></graphicssettings>");
+            Expect(GameConfigService.SetNativeD3d9Mode(tmpDir, true) && !File.Exists(d3d9Path) &&
+                   File.Exists(Path.Combine(tmpDir, "_remaster", "dxvk", "d3d9_active_backup.bin")),
+                "FIX-07 SetNativeD3d9Mode enable backs up and removes d3d9.dll");
+            GraphicsPresetService.ApplySafeFallbackOverrides(tmpDir, isNativeD3d9: true, isLegacyAmd: true, xmlPathOverride: xmlPath);
+            var safeIni = File.ReadAllText(iniPath);
+            var safeConf = File.ReadAllText(confPath);
+            var safeXml = System.Xml.Linq.XDocument.Load(xmlPath);
+            Expect(GameConfigService.GetIniValue(safeIni, "graphics", "ss_mode") == "0" &&
+                   GameConfigService.GetIniValue(safeIni, "ssaa", "enabled") == "0" &&
+                   GameConfigService.GetIniValue(safeIni, "uicache", "keepmb") == "256" &&
+                   GameConfigService.GetIniValue(safeIni, "textures", "lodbias") == "0.00" &&
+                   GameConfigService.GetIniValue(safeIni, "graphics", "tree_v2") == "0" &&
+                   GameConfigService.GetIniValue(safeIni, "graphics", "tree_natural") == "0" &&
+                   GameConfigService.GetIniValue(safeIni, "graphics", "tree_v3") == "0" &&
+                   GameConfigService.GetIniValue(safeIni, "graphics", "terrain_v2") == "0" &&
+                   GameConfigService.GetIniValue(safeIni, "graphics", "pom_v2") == "0" &&
+                   GameConfigService.GetIniValue(safeIni, "graphics", "castle_weather") == "0" &&
+                   GameConfigService.GetIniValue(safeIni, "graphics", "water_v2") == "0" &&
+                   GameConfigService.GetIniValue(safeIni, "graphics", "high_lod_mode") == "0" &&
+                   GameConfigService.GetIniValue(safeIni, "graphics", "normal_mode") == "1" &&
+                   safeConf.Contains("# d3d9.customVendorId = 1002") &&
+                   safeConf.Contains("d3d9.forceSampleRateShading = False") &&
+                   safeXml.Root?.Element("multiSamples")?.Attribute("value")?.Value == "0",
+                "FIX-08 ApplySafeFallbackOverrides applies native/AMD safe settings");
+            Expect(GameConfigService.SetNativeD3d9Mode(tmpDir, false) && File.Exists(d3d9Path),
+                "FIX-07 SetNativeD3d9Mode disable restores d3d9.dll");
+
+            // 6) DNS DoH IPv4 validation & parser
+            Expect(ApiClient.IsPublicIpv4(System.Net.IPAddress.Parse("185.143.234.10")), "FIX-09 public IPv4 accepted");
+            Expect(!ApiClient.IsPublicIpv4(System.Net.IPAddress.Parse("127.0.0.1")) &&
+                   !ApiClient.IsPublicIpv4(System.Net.IPAddress.Parse("10.0.0.5")) &&
+                   !ApiClient.IsPublicIpv4(System.Net.IPAddress.Parse("192.168.1.1")) &&
+                   !ApiClient.IsPublicIpv4(System.Net.IPAddress.Parse("100.64.0.1")),
+                "FIX-09 private/loopback/CGNAT IPv4 rejected");
+            const string dohJson = """
+                {"Status":0,"Answer":[
+                  {"name":"updater.alcatrack.ir.","type":5,"data":"edge.example."},
+                  {"name":"edge.example.","type":1,"data":"127.0.0.1"},
+                  {"name":"edge.example.","type":1,"data":"185.143.234.10"}
+                ]}
+                """;
+            var parsedIps = ApiClient.ParseDohIpv4Response(dohJson);
+            Expect(parsedIps.Length == 1 && parsedIps[0].ToString() == "185.143.234.10",
+                "FIX-10 ParseDohIpv4Response filters to public A records only");
+
+            // 7) IsNoVulkanSystem distinguishes HD 5450 (no Vulkan) vs RX 580 (Vulkan 1.3 loader + GPU)
+            var noVk = new VulkanCompatibilityReport { HasLoader32 = false, IsCompatible = false, IsDxvk24Compatible = false };
+            var hasVk = new VulkanCompatibilityReport
+            {
+                HasLoader32 = true,
+                IsCompatible = false,
+                IsDxvk24Compatible = false,
+                Devices = [new VulkanDeviceReport { Name = "RX 580", DeviceType = "Discrete" }]
+            };
+            Expect(MainViewModel.IsNoVulkanSystem(noVk) && !MainViewModel.IsNoVulkanSystem(hasVk),
+                "FIX-11 IsNoVulkanSystem distinguishes non-Vulkan from outdated driver");
+
+            // 8) Radeon HD 5450 (512MB) recommendation & Low-VRAM Native fallback overrides
+            var hd5450Profile = GraphicsPresetService.GetSimulatedProfiles().First(p => p.Id == "potato_hd5450").Profile!;
+            var hd5450Rec = GraphicsPresetService.Recommend(hd5450Profile);
+            Expect(hd5450Rec.Preset == GraphicsPresetId.Potato && hd5450Rec.Profile.BloomMode == 0 &&
+                   hd5450Rec.Profile.LightV2 && hd5450Rec.Profile.ReliefP6 && hd5450Rec.Profile.ShadowResolution == 1024 &&
+                   !hd5450Rec.Profile.TreeNatural && hd5450Rec.Profile.LodBias == 0.00f && hd5450Rec.Profile.UiCacheKeepMb == 128,
+                "FIX-12 HD 5450 recommends Compatibility (Potato) preset with low-VRAM shimmer-free defaults");
+            GraphicsPresetService.ApplySafeFallbackOverrides(tmpDir, isNativeD3d9: true, isLegacyAmd: true, xmlPathOverride: xmlPath, isLowVram: true);
+            var lowVramIni = File.ReadAllText(iniPath);
+            Expect(GameConfigService.GetIniValue(lowVramIni, "graphics", "bloom_mode") == "0" &&
+                   GameConfigService.GetIniValue(lowVramIni, "graphics", "light_v2") == "1" &&
+                   GameConfigService.GetIniValue(lowVramIni, "graphics", "relief_p6") == "1" &&
+                   GameConfigService.GetIniValue(lowVramIni, "shadows", "resolution") == "1024" &&
+                   GameConfigService.GetIniValue(lowVramIni, "uicache", "keepmb") == "128" &&
+                   GameConfigService.GetIniValue(lowVramIni, "native", "low_vram") == "1",
+                "FIX-12b ApplySafeFallbackOverrides applies low-VRAM settings cleanly");
+
+            // 9) RendererBackend detection in diagnostics (DXVK 3.1.1 / DXVK 2.4.1 / Native D3D9)
+            var diagDir = Path.Combine(tmpDir, "diag_renderer");
+            Directory.CreateDirectory(Path.Combine(diagDir, "_remaster", "dxvk"));
+            var v3Bytes = new byte[] { 0x4D, 0x5A, 0x03, 0x01 };
+            var v2Bytes = new byte[] { 0x4D, 0x5A, 0x02, 0x04 };
+            File.WriteAllBytes(Path.Combine(diagDir, "_remaster", "dxvk", "d3d9_v3.bin"), v3Bytes);
+            File.WriteAllBytes(Path.Combine(diagDir, "_remaster", "dxvk", "d3d9_v2.bin"), v2Bytes);
+            File.WriteAllBytes(Path.Combine(diagDir, "d3d9.dll"), v3Bytes);
+            var repV3 = GameDiagnosticsService.AnalyzeGameDir(diagDir, checkSessionLogs: false);
+            Expect(repV3.RendererBackend == "dxvk_3.1.1" && repV3.D3d9Mode == "dxvk_v3",
+                $"FIX-13a d3d9_v3.bin detection failed: {repV3.RendererBackend}/{repV3.D3d9Mode}");
+            File.WriteAllBytes(Path.Combine(diagDir, "d3d9.dll"), v2Bytes);
+            var repV2 = GameDiagnosticsService.AnalyzeGameDir(diagDir, checkSessionLogs: false);
+            Expect(repV2.RendererBackend == "dxvk_2.4.1" && repV2.D3d9Mode == "dxvk_v2",
+                $"FIX-13b d3d9_v2.bin detection failed: {repV2.RendererBackend}/{repV2.D3d9Mode}");
+            File.Delete(Path.Combine(diagDir, "d3d9.dll"));
+            File.WriteAllText(Path.Combine(diagDir, "sh2perf.log"),
+                "d3d9 mode: native (1550976 bytes, C:\\WINDOWS\\SYSTEM32\\d3d9.dll)\n" +
+                "d3d_diag adapter[0]: dll=\"C:\\WINDOWS\\SYSTEM32\\d3d9.dll\" desc=\"ATI Radeon HD 5450\" drv=\"aticfx32.dll\" dev=\"\\\\.\\DISPLAY1\" vid=0x1002 did=0x68f9 ver=8.17.10.1404\n");
+            var repNat = GameDiagnosticsService.AnalyzeGameDir(diagDir, checkSessionLogs: true);
+            var bundleNat = GameDiagnosticsService.BuildFullBundle(diagDir, null, "1.0.22", "1.0.22", "test", repNat);
+            Expect(repNat.RendererBackend == "native_d3d9" && repNat.D3d9Mode == "native" &&
+                   repNat.DxvkAdapter == "ATI Radeon HD 5450" && repNat.DxvkDriver == "aticfx32.dll 8.17.10.1404" &&
+                   bundleNat.Contains("Renderer: native_d3d9", StringComparison.Ordinal),
+                $"FIX-13c native_d3d9 diagnostics failed: {repNat.RendererBackend}/{repNat.DxvkAdapter}/{repNat.DxvkDriver}");
+
+            Console.WriteLine("[FIX] Remaster stability & fallback unit tests OK");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
+    }
+
     private static int Main()
     {
         TestLnch01UpdateSecurityChecks();
@@ -728,6 +919,7 @@ internal static class Program
         TestVulkanProbeAndDxvkDiagnostics();
         TestGameDiagnosticsService();
         TestBaselineGraphicsXmlDefaults();
+        TestRemasterStabilityFixes();
 
         if (_failed == 0)
         {

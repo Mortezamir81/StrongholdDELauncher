@@ -28,6 +28,23 @@ public sealed class GameCrashMonitorService
     private static readonly Regex Sh2CrashRx = new(@"^CRASH\?", RegexOptions.Compiled);
 
     public event Action<string>? DxvkNoAdapterDetected;
+    public event Action<string, string>? SafeModeFallbackSuggested;
+
+    internal static bool DetectAmdVlkShadowCrash(string? eventLogText, string? sh2LogText, out string detail)
+    {
+        detail = string.Empty;
+        bool hasAmdVlk =
+            (!string.IsNullOrEmpty(eventLogText) && eventLogText.Contains("amdvlk32.dll", StringComparison.OrdinalIgnoreCase)) ||
+            (!string.IsNullOrEmpty(sh2LogText) && sh2LogText.Contains("amdvlk32.dll", StringComparison.OrdinalIgnoreCase));
+        if (!hasAmdVlk) return false;
+        bool hasShadowTrigger = !string.IsNullOrEmpty(sh2LogText) && (
+            sh2LogText.Contains("ssshadow: first active frame!", StringComparison.OrdinalIgnoreCase) ||
+            sh2LogText.Contains("lastStage=ss_", StringComparison.OrdinalIgnoreCase) ||
+            sh2LogText.Contains("RESZ", StringComparison.OrdinalIgnoreCase));
+        if (!hasShadowTrigger) return false;
+        detail = "Detected amdvlk32.dll crash immediately after RemasterShadows/RESZ activation.";
+        return true;
+    }
 
     private sealed class WatchState
     {
@@ -63,6 +80,7 @@ public sealed class GameCrashMonitorService
             0xC0000006 => "IN_PAGE_ERROR",
             0xC0000094 => "INTEGER_DIVIDE_BY_ZERO",
             0xC0000135 => "DLL_NOT_FOUND",
+            0xC0000139 => "ENTRYPOINT_NOT_FOUND",
             0xC000007B => "INVALID_IMAGE_FORMAT",
             0xC0000142 => "DLL_INIT_FAILED",
             0x80000003 => "BREAKPOINT",
@@ -172,8 +190,11 @@ public sealed class GameCrashMonitorService
                     var note = ((sh2Changed && !sh2Matches) || (sh2P2Changed && !sh2P2Matches) || (d3d9Changed && !d3d9Matches))
                         ? "\nNote: Newer log files in gameDir were skipped because they were written after this Event Log crash."
                         : string.Empty;
+                    var startupDiag = GameDiagnosticsService.AnalyzeGameDir(gameDir, checkSessionLogs: sh2Matches || d3d9Matches);
+                    var rendererTag = startupDiag.RendererBackend;
                     var bundle = BuildLogBundle(
-                        summary: $"Detected offline Windows Event Log {(isHang ? "Application Hang (1002)" : "Application Error (1000)")} for StrongholdLegends.exe\n" +
+                        summary: $"Renderer: {rendererTag} (mode={startupDiag.D3d9Mode}, dxvk={startupDiag.DxvkVersion}, variant={startupDiag.DxvkVariantMatched})\n" +
+                                 $"Detected offline Windows Event Log {(isHang ? "Application Hang (1002)" : "Application Error (1000)")} for StrongholdLegends.exe\n" +
                                  $"Events Found: {events.Count}\nLatest Event Time (UTC): {latest.TimeUtc:O}{note}" +
                                  (d3d9MatchAnalysis.NoAdapter ? "\nDXVK: No compatible Vulkan adapter found." : string.Empty),
                         eventLogText: string.Join("\n\n---\n\n", events.Select(e => e.Text)),
@@ -186,11 +207,11 @@ public sealed class GameCrashMonitorService
                     SaveCrashSnapshot(gameDir, sh2Matches ? sh2Path : null, d3d9Matches ? d3d9Path : null, null, sh2P2Matches ? sh2P2Path : null);
                     var evtCat = d3d9MatchAnalysis.NoAdapter ? "game_dxvk_error" : (isHang ? "game_hang" : "game_crash");
                     var evtType = d3d9MatchAnalysis.NoAdapter ? "DXVK_NO_ADAPTER" : (isHang ? "APP_HANG_1002" : "APP_CRASH_1000");
-                    var evtMsg = d3d9MatchAnalysis.NoAdapter
+                    var evtMsg = (d3d9MatchAnalysis.NoAdapter
                         ? $"StrongholdLegends.exe failed because DXVK found no compatible Vulkan adapter.{FormatDetailSuffix(d3d9MatchAnalysis.Detail)}"
                         : (isHang
                             ? "StrongholdLegends.exe stopped responding (Windows Event 1002)."
-                            : $"StrongholdLegends.exe crashed ({ExtractFaultModule(latest.Text)}).");
+                            : $"StrongholdLegends.exe crashed ({ExtractFaultModule(latest.Text)}).")) + $" [renderer={rendererTag}]";
                     TelemetryService.Instance.ReportEvent(
                         source: "game",
                         severity: "fatal",
@@ -203,8 +224,11 @@ public sealed class GameCrashMonitorService
                 }
                 else if (sh2HasCrash || sh2P2HasCrash || d3d9HasErr)
                 {
+                    var startupDiag = GameDiagnosticsService.AnalyzeGameDir(gameDir);
+                    var rendererTag = startupDiag.RendererBackend;
                     var bundle = BuildLogBundle(
-                        summary: "Detected unreported game log issue on launcher startup.",
+                        summary: $"Renderer: {rendererTag} (mode={startupDiag.D3d9Mode}, dxvk={startupDiag.DxvkVersion}, variant={startupDiag.DxvkVariantMatched})\n" +
+                                 "Detected unreported game log issue on launcher startup.",
                         eventLogText: null,
                         sh2Path: sh2HasCrash ? sh2Path : null,
                         sh2P2Path: sh2P2HasCrash ? sh2P2Path : null,
@@ -217,11 +241,11 @@ public sealed class GameCrashMonitorService
                     var sev = d3d9HasErr ? "error" : "warning";
                     var cat = d3d9HasErr ? "game_dxvk_error" : "game_fault";
                     var etype = d3d9Analysis.NoAdapter ? "DXVK_NO_ADAPTER" : (d3d9HasErr ? "DXVK_ERROR" : "SH2PERF_FAULT");
-                    var summaryMsg = d3d9Analysis.NoAdapter
+                    var summaryMsg = (d3d9Analysis.NoAdapter
                         ? $"StrongholdLegends DXVK found no compatible Vulkan adapter in StrongholdLegends_d3d9.log.{FormatDetailSuffix(d3d9Analysis.Detail)}"
                         : (d3d9HasErr
                             ? "StrongholdLegends DXVK reported rendering/Vulkan error(s) in StrongholdLegends_d3d9.log."
-                            : "sh2perf.log recorded a first-chance exception (CRASH?); verify if the game crashed.");
+                            : "sh2perf.log recorded a first-chance exception (CRASH?); verify if the game crashed.")) + $" [renderer={rendererTag}]";
 
                     var refTime = sh2HasCrash ? sh2Snap.LastWriteUtc : (sh2P2HasCrash ? sh2P2Snap.LastWriteUtc : d3d9Snap.LastWriteUtc);
                     TelemetryService.Instance.ReportEvent(
@@ -339,7 +363,20 @@ public sealed class GameCrashMonitorService
         }
 
         var eventText = events.Count > 0 ? string.Join("\n\n---\n\n", events.Select(e => e.Text)) : null;
+        if (sh2HasCrash || hasEventCrash)
+        {
+            var sh2FullText = sh2Updated ? ReadFromOffsetSafe(sh2Path, 0, 200_000) : null;
+            if (DetectAmdVlkShadowCrash(eventText, sh2FullText, out var amdDetail))
+            {
+                try { SafeModeFallbackSuggested?.Invoke("AMDVLK_SHADOW_CRASH", amdDetail); } catch { }
+            }
+        }
+        var sessDiag = GameDiagnosticsService.AnalyzeGameDir(gameDir, checkSessionLogs: sh2Updated || d3d9Updated);
+        var sessRenderer = sessDiag.RendererBackend;
+        message = $"{message} [renderer={sessRenderer}]";
+
         var summary = $"Game Version: {gameVersion}\n" +
+                      $"Renderer: {sessRenderer} (mode={sessDiag.D3d9Mode}, dxvk={sessDiag.DxvkVersion}, variant={sessDiag.DxvkVariantMatched})\n" +
                       $"Session Start (UTC): {launchUtc:O}\n" +
                       $"Session Duration: {durationSec:0.0}s\n" +
                       $"Exit Code: {exitCode} (0x{uExit:X8} — {DescribeExitCode(exitCode)})\n" +
@@ -424,9 +461,9 @@ public sealed class GameCrashMonitorService
                     severity: report.Anomalies.Count > 0 ? "warning" : "info",
                     category: "game_diagnostics_policy",
                     errorType: report.Anomalies.Count > 0 ? $"POLICY_{report.Anomalies[0]}" : "POLICY_SESSION_LOG",
-                    message: report.Anomalies.Count > 0
+                    message: (report.Anomalies.Count > 0
                         ? $"Policy session log captured with anomalies: {report.AnomalySignature} (dur={durationSec:0.0}s)."
-                        : $"Policy session log captured after game exit (dur={durationSec:0.0}s).",
+                        : $"Policy session log captured after game exit (dur={durationSec:0.0}s).") + $" [renderer={report.RendererBackend}]",
                     logBundle: bundle,
                     sessionDurationSec: durationSec,
                     bypassDedup: true);
@@ -447,7 +484,7 @@ public sealed class GameCrashMonitorService
                 severity: "warning",
                 category: "game_diagnostics",
                 errorType: $"DIAG_{first}",
-                message: $"Session diagnostics flagged anomaly: {report.AnomalySignature} (dur={durationSec:0.0}s).",
+                message: $"Session diagnostics flagged anomaly: {report.AnomalySignature} (dur={durationSec:0.0}s) [renderer={report.RendererBackend}].",
                 logBundle: aBundle,
                 sessionDurationSec: durationSec,
                 bypassDedup: true);
