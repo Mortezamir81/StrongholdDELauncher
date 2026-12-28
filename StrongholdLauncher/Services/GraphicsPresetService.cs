@@ -413,8 +413,8 @@ public sealed class GraphicsPresetService
             RtShadows = true,
             LightP1 = true,
             LightV2 = true,
-            PostP2 = true,    // Keeps ACES + CAS (~0.10 ms; Bloom off saves RT fillrate on DDR3 GPUs)
-            BloomMode = 0,
+            PostP2 = true,    // Keeps ACES + CAS (~0.10 ms)
+            BloomMode = 3,    // Index 3 = Vibrant & Natural (No Haze); index 0 is actually Heavy Bloom & Grade!
             TreeV2 = false,
             TreeP3 = true,
             TreeV3 = false,
@@ -975,12 +975,13 @@ public sealed class GraphicsPresetService
             nextIni = GameConfigService.SetIniValue(nextIni, "graphics", "terrain_v2", "0");
             nextIni = GameConfigService.SetIniValue(nextIni, "graphics", "pom_v2", "0");
             nextIni = GameConfigService.SetIniValue(nextIni, "graphics", "castle_weather", "0");
-            nextIni = GameConfigService.SetIniValue(nextIni, "graphics", "water_v2", "0");
+            nextIni = GameConfigService.SetIniValue(nextIni, "graphics", "water_p4", "1");
+            nextIni = GameConfigService.SetIniValue(nextIni, "graphics", "water_v2", "1");
             nextIni = GameConfigService.SetIniValue(nextIni, "graphics", "high_lod_mode", "0");
             nextIni = GameConfigService.SetIniValue(nextIni, "graphics", "normal_mode", "1");
             if (isLowVram)
             {
-                nextIni = GameConfigService.SetIniValue(nextIni, "graphics", "bloom_mode", "0");
+                nextIni = GameConfigService.SetIniValue(nextIni, "graphics", "bloom_mode", "3");
                 nextIni = GameConfigService.SetIniValue(nextIni, "graphics", "light_v2", "1");
                 nextIni = GameConfigService.SetIniValue(nextIni, "graphics", "relief_p6", "1");
                 nextIni = GameConfigService.SetIniValue(nextIni, "native", "low_vram", "1");
