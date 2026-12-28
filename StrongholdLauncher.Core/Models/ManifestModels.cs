@@ -124,13 +124,13 @@ public sealed class GraphicsRulesDto
     public List<GpuRuleEntry> GpuOverrides { get; set; } = [];
 
     [JsonPropertyName("ultraMinScore")]
-    public int UltraMinScore { get; set; } = 85;
+    public int UltraMinScore { get; set; } = 72;
 
     [JsonPropertyName("highMinScore")]
-    public int HighMinScore { get; set; } = 56;
+    public int HighMinScore { get; set; } = 52;
 
     [JsonPropertyName("mediumMinScore")]
-    public int MediumMinScore { get; set; } = 42;
+    public int MediumMinScore { get; set; } = 36;
 
     [JsonPropertyName("lowMinScore")]
     public int LowMinScore { get; set; } = 20;
@@ -482,6 +482,8 @@ public sealed class LauncherSettings
     public GraphicsRulesDto? CachedGraphicsRules { get; set; }
     /// <summary>Version of the one-time baseline StrongholdLegends.GraphicsSettings.xml defaults applied by the launcher.</summary>
     public int GraphicsXmlDefaultsVersion { get; set; } = 0;
+    /// <summary>Version of the one-time dxvk.conf migration applied by the launcher (e.g. disabling forceSampleRateShading).</summary>
+    public int DxvkConfigMigrationVersion { get; set; } = 0;
 
     /// <summary>Display monitor device name (e.g. \\.\DISPLAY1). Empty = Windows primary monitor.</summary>
     public string SelectedMonitorDevice { get; set; } = string.Empty;

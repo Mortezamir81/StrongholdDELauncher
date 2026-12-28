@@ -1054,6 +1054,53 @@ internal static class Program
         Console.WriteLine("[PWR] PowerModeService unit tests OK");
     }
 
+    private static void TestDxvkForceSrsMigration()
+    {
+        var missingDir = Path.Combine(Path.GetTempPath(), "shl_dxvk_missing_" + Guid.NewGuid().ToString("N"));
+        Expect(!GraphicsPresetService.MigrateDisableForceSampleRateShading(missingDir),
+            "DXVK-MIG missing game dir returns false so caller retries later");
+
+        var tmp = Path.Combine(Path.GetTempPath(), "shl_dxvk_mig_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(tmp);
+            // Missing dxvk.conf -> succeeds as no-op
+            Expect(GraphicsPresetService.MigrateDisableForceSampleRateShading(tmp),
+                "DXVK-MIG absent dxvk.conf returns true");
+            Expect(!File.Exists(Path.Combine(tmp, "dxvk.conf")),
+                "DXVK-MIG must not fabricate dxvk.conf when absent");
+
+            var dxvkPath = Path.Combine(tmp, "dxvk.conf");
+            File.WriteAllText(dxvkPath,
+                "d3d9.presentInterval = 1\r\n" +
+                "# d3d9.forceSampleRateShading = True\r\n" +
+                "d3d9.forceSampleRateShading = True\r\n" +
+                "dxvk.hud = fps,frametimes\r\n" +
+                "d3d9.maxAvailableMemory = 3072\r\n" +
+                "d3d9.forceSampleRateShading = true\r\n",
+                new UTF8Encoding(false));
+
+            Expect(GraphicsPresetService.MigrateDisableForceSampleRateShading(tmp),
+                "DXVK-MIG migrates stale True entries");
+            var migrated = File.ReadAllText(dxvkPath);
+            Expect(migrated.Contains("# d3d9.forceSampleRateShading = True"),
+                "DXVK-MIG preserves commented line");
+            Expect(!System.Text.RegularExpressions.Regex.IsMatch(migrated, @"(?im)^\s*d3d9\.forceSampleRateShading\s*=\s*true\b"),
+                "DXVK-MIG no active forceSampleRateShading=True left");
+            Expect(System.Text.RegularExpressions.Regex.Matches(migrated, @"(?im)^\s*d3d9\.forceSampleRateShading\s*=\s*False\b").Count == 2,
+                "DXVK-MIG flipped both active True entries to False");
+            Expect(migrated.Contains("dxvk.hud = fps,frametimes") &&
+                   migrated.Contains("d3d9.maxAvailableMemory = 3072") &&
+                   migrated.Contains("d3d9.presentInterval = 1"),
+                "DXVK-MIG preserves unrelated user dxvk.conf options");
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, recursive: true); } catch { }
+        }
+        Console.WriteLine("[DXVK-MIG] MigrateDisableForceSampleRateShading unit tests OK");
+    }
+
     private static int Main()
     {
         TestLnch01UpdateSecurityChecks();
@@ -1072,6 +1119,7 @@ internal static class Program
         TestRemasterStabilityFixes();
         TestForensicDiagnostics();
         TestPowerModeService();
+        TestDxvkForceSrsMigration();
 
         if (_failed == 0)
         {

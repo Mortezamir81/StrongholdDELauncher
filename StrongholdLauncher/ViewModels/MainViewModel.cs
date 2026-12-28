@@ -2085,6 +2085,7 @@ public sealed partial class MainViewModel : ObservableObject
             ApplyEffectiveRendererRuntime(installDir, effTierAfter, dxvkAfterTier, dxvkAfterTier == DxvkTier.None && IsNoVulkanSystem(Hardware.VulkanReport));
             UpdatePrereqDisplay();
             AutoApplyGraphicsIfFirstTime();
+            EnsureDxvkConfigMigratedOnce();
 
             var needsUiCacheAfter = !File.Exists(Path.Combine(installDir, "uicache", "fastindex.dat"));
             if (manifest.RequiresCacheRebuild || needsUiCacheAfter)

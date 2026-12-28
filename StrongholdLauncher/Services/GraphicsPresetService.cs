@@ -33,6 +33,51 @@ public sealed record SimulatedSpecOption(
 public sealed class GraphicsPresetService
 {
     public const int CurrentGraphicsXmlDefaultsVersion = 2;
+    public const int CurrentDxvkConfigMigrationVersion = 1;
+
+    /// <summary>
+    /// One-time migration for existing installs where dxvk.conf was preserved across game updates:
+    /// flips d3d9.forceSampleRateShading from True to False so Vulkan honors vk_ssaa.cpp selective
+    /// shading rates, without disturbing any other dxvk.conf option (e.g. dxvk.hud, maxAvailableMemory).
+    /// Returns false only when the game directory is missing or writing failed (so caller retries later).
+    /// </summary>
+    public static bool MigrateDisableForceSampleRateShading(string gameDir)
+    {
+        if (string.IsNullOrWhiteSpace(gameDir) || !Directory.Exists(gameDir))
+            return false;
+
+        var dxvkPath = Path.Combine(gameDir, "dxvk.conf");
+        if (!File.Exists(dxvkPath))
+            return true;
+
+        try
+        {
+            var orig = File.ReadAllText(dxvkPath);
+            var eol = orig.Contains("\r\n") ? "\r\n" : "\n";
+            var lines = orig.Replace("\r\n", "\n").Split('\n');
+            bool changed = false;
+            for (int i = 0; i < lines.Length; i++)
+            {
+                var trim = lines[i].Trim();
+                if (trim.StartsWith('#'))
+                    continue;
+                if (Regex.IsMatch(trim, @"^d3d9\.forceSampleRateShading\s*=\s*true\b", RegexOptions.IgnoreCase))
+                {
+                    lines[i] = "d3d9.forceSampleRateShading = False";
+                    changed = true;
+                }
+            }
+            if (changed)
+                WriteFileAtomic(dxvkPath, string.Join(eol, lines));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            TelemetryService.Instance.LogLocalOnly("warning", "config", "dxvk_srs_migration_error",
+                $"Failed migrating dxvk.conf at '{dxvkPath}'", ex);
+            return false;
+        }
+    }
 
     private static readonly (string Element, string Attr, string Value)[] BaselineGraphicsXmlElements =
     [
@@ -202,7 +247,7 @@ public sealed class GraphicsPresetService
         GraphicsPresetId.Ultra => new GraphicsProfileSettings
         {
             MultiSamples = 3,
-            ForceSampleRateShading = true,
+            ForceSampleRateShading = false, // Leave False so Vulkan honors vk_ssaa.cpp selective rates (True forces global 8x!)
             SsaaEnabled = true,
             SsaaTrees = 0.50f,
             SsaaTerrain = 0.50f,
@@ -244,7 +289,7 @@ public sealed class GraphicsPresetService
         GraphicsPresetId.High => new GraphicsProfileSettings
         {
             MultiSamples = 2, // 4x MSAA
-            ForceSampleRateShading = true,
+            ForceSampleRateShading = false, // Leave False so Vulkan honors vk_ssaa.cpp selective rates (True forces global 8x!)
             SsaaEnabled = true,
             SsaaTrees = 1.00f,   // 4x * 1.00 = 4 samples/px (matches Ultra, zero shimmer!)
             SsaaTerrain = 1.00f, // 4x * 1.00 = 4 samples/px (matches Ultra, zero ground noise!)
@@ -1127,8 +1172,8 @@ public sealed class GraphicsPresetService
     {
         string aa = p.MultiSamples switch
         {
-            3 => p.ForceSampleRateShading && p.SsaaEnabled ? $"8× MSAA + SSAA ({p.SsaaTerrain:0.00}/{p.SsaaTrees:0.00}/{p.SsaaObjects:0.00})" : "8× MSAA",
-            2 => p.ForceSampleRateShading && p.SsaaEnabled ? $"4× MSAA + SSAA ({p.SsaaTerrain:0.00}/{p.SsaaTrees:0.00}/{p.SsaaObjects:0.00})" : "4× MSAA",
+            3 => p.SsaaEnabled ? $"8× MSAA + SSAA ({p.SsaaTerrain:0.00}/{p.SsaaTrees:0.00}/{p.SsaaObjects:0.00})" : "8× MSAA",
+            2 => p.SsaaEnabled ? $"4× MSAA + SSAA ({p.SsaaTerrain:0.00}/{p.SsaaTrees:0.00}/{p.SsaaObjects:0.00})" : "4× MSAA",
             1 => "2× MSAA",
             _ => "خاموش"
         };

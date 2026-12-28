@@ -367,6 +367,7 @@ public sealed partial class MainViewModel
         InitDisplayOptionsFromSettings();
         RefreshHardwareRecommendation();
         EnsureBaselineGraphicsXmlOnce();
+        EnsureDxvkConfigMigratedOnce();
         SyncDisplayConfigIfInstalled(syncResolution: false);
         _isDevSimActive = IsDevMode && GraphicsPresetService.HasDevBackup();
         if (_isDevSimActive)
@@ -564,6 +565,43 @@ public sealed partial class MainViewModel
             Settings.GraphicsXmlDefaultsVersion = GraphicsPresetService.CurrentGraphicsXmlDefaultsVersion;
             try { _settingsStore.Save(Settings); } catch { }
         }
+    }
+
+    private void EnsureDxvkConfigMigratedOnce()
+    {
+        if (Settings.DxvkConfigMigrationVersion >= GraphicsPresetService.CurrentDxvkConfigMigrationVersion)
+            return;
+        if (GraphicsPresetService.HasDevBackup())
+            return;
+        if (string.IsNullOrWhiteSpace(Settings.GameInstallDir) || !Directory.Exists(Settings.GameInstallDir))
+            return;
+
+        if (!GraphicsPresetService.MigrateDisableForceSampleRateShading(Settings.GameInstallDir))
+            return;
+
+        // Refresh Auto users once so existing installs also pick up the updated preset profile & tiers.
+        if (!Settings.GraphicsUserModified && Settings.SelectedGraphicsPreset == GraphicsPresetId.Auto)
+        {
+            try
+            {
+                var mon = ResolveActiveMonitor();
+                _gfxService.ApplyToGameFiles(
+                    Settings.GameInstallDir,
+                    _hwRecommendation.Profile,
+                    monitorFallback: Hardware,
+                    monitorDevice: Settings.SelectedMonitorDevice,
+                    refreshRateHz: Settings.SelectedRefreshRate,
+                    targetMonitor: mon);
+            }
+            catch (Exception ex)
+            {
+                TelemetryService.Instance.LogLocalOnly("warning", "config", "dxvk_migration_apply_error",
+                    "Failed refreshing Auto graphics profile during dxvk.conf migration", ex);
+            }
+        }
+
+        Settings.DxvkConfigMigrationVersion = GraphicsPresetService.CurrentDxvkConfigMigrationVersion;
+        try { _settingsStore.Save(Settings); } catch { }
     }
 
     private void AutoApplyGraphicsIfFirstTime()
