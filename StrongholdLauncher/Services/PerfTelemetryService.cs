@@ -569,7 +569,39 @@ public static class PerfTelemetryService
                     configJson = JsonSerializer.Serialize(compactObj);
                     if (configJson.Length > 24_000)
                     {
-                        // Final fallback: drop verbose hotspot stacks/xml if still above 24KB
+                        // Next fallback: drop sh2perf/dxvk INI snapshots so the full CPU+GPU profiler still fits under 24KB
+                        var profilerOnlyObj = new
+                        {
+                            isBenchmark = true,
+                            benchmark = new
+                            {
+                                schemaVersion = IntProp("schema_version"),
+                                runId = StrProp("run_id"),
+                                timestampUtc = StrProp("timestamp_utc"),
+                                scenarioId,
+                                scenarioVersion = IntProp("scenario_version"),
+                                mapName,
+                                integrity = StrProp("integrity"),
+                                settingsHash = StrProp("settings_hash"),
+                                score = IntProp("score"),
+                                grade = StrProp("grade"),
+                                bottleneck = StrProp("bottleneck"),
+                                vsyncCapped = IntProp("vsync_capped") != 0,
+                                uncappedEstFps = DblProp("uncapped_est_fps"),
+                                gpuAvgMs = DblProp("gpu_avg_ms"),
+                                gpuP99Ms = DblProp("gpu_p99_ms"),
+                                spawnedUnits = IntProp("spawned_units"),
+                                rendererBackend = StrProp("renderer_backend"),
+                                features = r.TryGetProperty("features", out var featElP) ? featElP.Clone() : default(JsonElement?),
+                                phases = r.TryGetProperty("phases", out var phElP) ? phElP.Clone() : default(JsonElement?),
+                                profiler = r.TryGetProperty("profiler", out var profElP) ? profElP.Clone() : default(JsonElement?)
+                            }
+                        };
+                        configJson = JsonSerializer.Serialize(profilerOnlyObj);
+                    }
+                    if (configJson.Length > 24_000)
+                    {
+                        // Final fallback: drop verbose hotspot stacks/X-Ray if still above 24KB
                         var minimalObj = new
                         {
                             isBenchmark = true,
