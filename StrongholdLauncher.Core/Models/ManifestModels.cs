@@ -196,7 +196,7 @@ public sealed class GraphicsProfileSettings
     public bool CliffP5 { get; set; } = true;
     public bool TerrainV2 { get; set; } = true;
     public bool BldgNormalsV2 { get; set; } = true;
-    public int NormalMode { get; set; } = 2;                // 0..2
+    public int NormalMode { get; set; } = 1;                // 0..2
     public bool ReliefP6 { get; set; } = true;
     public bool PomV2 { get; set; } = true;
     public bool CastleWeather { get; set; } = true;
