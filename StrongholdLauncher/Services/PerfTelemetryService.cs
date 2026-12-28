@@ -379,6 +379,16 @@ public static class PerfTelemetryService
     /// (with full score/grade/phases/timeline embedded inside configJson and tagged mapName)
     /// and moves successfully uploaded files to <gameDir>\benchmarks\uploaded\.
     /// </summary>
+    internal static int ResolveBenchmarkVramMb(int benchVramMb, long launcherDedicatedVramBytes)
+    {
+        var launcherMb = launcherDedicatedVramBytes > 0
+            ? (int)Math.Round(launcherDedicatedVramBytes / (1024.0 * 1024.0))
+            : 0;
+        // 32-bit StrongholdLegends.exe clamps DXGI_ADAPTER_DESC1.DedicatedVideoMemory to ~3072 MB;
+        // always prefer the 64-bit launcher reading when available.
+        return launcherMb > 0 ? launcherMb : Math.Max(0, benchVramMb);
+    }
+
     public static async Task<int> TryUploadPendingBenchmarksAsync(
         ApiClient api,
         string gameDir,
@@ -629,13 +639,20 @@ public static class PerfTelemetryService
                     }
                 }
 
+                var benchVendor = IntProp("gpu_vendor_id");
+                var benchDevice = IntProp("gpu_device_id");
+                var vramGpu = (benchVendor != 0 && benchDevice != 0
+                    ? hw.Gpus.FirstOrDefault(g => (int)g.VendorId == benchVendor && (int)g.DeviceId == benchDevice)
+                    : null) ?? gpu;
+                var resolvedVramMb = ResolveBenchmarkVramMb(IntProp("gpu_vram_mb"), vramGpu?.DedicatedVramBytes ?? 0);
+
                 var payload = new
                 {
                     deviceId,
                     gpuName = !string.IsNullOrWhiteSpace(StrProp("gpu_name")) ? StrProp("gpu_name") : (gpu?.Name ?? "Unknown GPU"),
-                    gpuVendorId = (long)(IntProp("gpu_vendor_id") != 0 ? IntProp("gpu_vendor_id") : (int)(gpu?.VendorId ?? 0)),
-                    gpuDeviceId = (long)(IntProp("gpu_device_id") != 0 ? IntProp("gpu_device_id") : (int)(gpu?.DeviceId ?? 0)),
-                    vramMb = IntProp("gpu_vram_mb") > 0 ? IntProp("gpu_vram_mb") : (gpu != null ? (int)Math.Round(gpu.DedicatedVramBytes / (1024.0 * 1024.0)) : 0),
+                    gpuVendorId = (long)(benchVendor != 0 ? benchVendor : (int)(gpu?.VendorId ?? 0)),
+                    gpuDeviceId = (long)(benchDevice != 0 ? benchDevice : (int)(gpu?.DeviceId ?? 0)),
+                    vramMb = resolvedVramMb,
                     gpuDriver = string.IsNullOrWhiteSpace(gpu?.DriverVersion) ? null : gpu!.DriverVersion.Trim(),
                     cpuName = !string.IsNullOrWhiteSpace(StrProp("cpu_name")) ? StrProp("cpu_name") : (hw.CpuName ?? "Unknown CPU"),
                     physCores = IntProp("phys_cores") > 0 ? IntProp("phys_cores") : hw.PhysicalCores,

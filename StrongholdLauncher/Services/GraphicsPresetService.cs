@@ -384,7 +384,7 @@ public sealed class GraphicsPresetService
             TreeV3 = false,
             TreeNatural = true,
             WaterP4 = true,
-            WaterV2 = false,
+            WaterV2 = true, // EvaluateWater165Hz uses only 4 texture taps (faster & sharper than legacy fallback)
             CliffP5 = true,
             TerrainV2 = true,
             BldgNormalsV2 = true,
@@ -420,7 +420,7 @@ public sealed class GraphicsPresetService
             TreeV3 = false,
             TreeNatural = false,
             WaterP4 = true,
-            WaterV2 = false,
+            WaterV2 = true, // EvaluateWater165Hz uses only 4 texture taps (faster & sharper than legacy fallback)
             CliffP5 = true,
             TerrainV2 = false,
             BldgNormalsV2 = true,

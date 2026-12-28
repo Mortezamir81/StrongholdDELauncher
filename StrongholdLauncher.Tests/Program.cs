@@ -497,18 +497,30 @@ internal static class Program
                 "DXVK-08 missing key appends cachedDynamicBuffers");
 
             // CRLF (\r\n) dxvk.conf must replace cachedWriteOnlyBuffers cleanly without keeping both keys
+            // and comment out v3-only keys (enableMemoryDefrag / latencySleep) for DXVK v2.4.1.
             var confCrlf = Path.Combine(tmpGame, "dxvk_crlf.conf");
-            File.WriteAllText(confCrlf, "d3d9.presentInterval = 1\r\nd3d9.cachedWriteOnlyBuffers = True\r\nd3d9.dpiAware = False\r\n");
+            File.WriteAllText(confCrlf, "d3d9.presentInterval = 1\r\ndxvk.enableMemoryDefrag = True\r\nd3d9.cachedWriteOnlyBuffers = True\r\ndxvk.latencySleep = False\r\nd3d9.dpiAware = False\r\n");
             GameConfigService.UpdateDxvkConfForTier(confCrlf, DxvkTier.V2_4);
             var crlfV2 = File.ReadAllText(confCrlf);
             Expect(crlfV2.Contains("d3d9.cachedDynamicBuffers = True", StringComparison.Ordinal) &&
-                   !crlfV2.Contains("d3d9.cachedWriteOnlyBuffers", StringComparison.Ordinal),
-                $"DXVK-09 CRLF switch to V2_4 left duplicate key:\n{crlfV2}");
+                   !crlfV2.Contains("d3d9.cachedWriteOnlyBuffers", StringComparison.Ordinal) &&
+                   !System.Text.RegularExpressions.Regex.IsMatch(crlfV2, @"(?im)^[ \t]*dxvk\.(?:enableMemoryDefrag|latencySleep)[ \t]*="),
+                $"DXVK-09 CRLF switch to V2_4 left duplicate or v3-only key:\n{crlfV2}");
             GameConfigService.UpdateDxvkConfForTier(confCrlf, DxvkTier.V3_1);
             var crlfV3 = File.ReadAllText(confCrlf);
             Expect(crlfV3.Contains("d3d9.cachedWriteOnlyBuffers = True", StringComparison.Ordinal) &&
-                   !crlfV3.Contains("d3d9.cachedDynamicBuffers", StringComparison.Ordinal),
-                $"DXVK-10 CRLF switch back to V3_1 left duplicate key:\n{crlfV3}");
+                   !crlfV3.Contains("d3d9.cachedDynamicBuffers", StringComparison.Ordinal) &&
+                   System.Text.RegularExpressions.Regex.IsMatch(crlfV3, @"(?im)^dxvk\.enableMemoryDefrag = True") &&
+                   System.Text.RegularExpressions.Regex.IsMatch(crlfV3, @"(?im)^dxvk\.latencySleep = False"),
+                $"DXVK-10 CRLF switch back to V3_1 left duplicate key or failed to restore v3-only keys:\n{crlfV3}");
+
+            // Benchmark VRAM must prefer the 64-bit launcher reading over 32-bit DXGI's 3072 MB cap.
+            Expect(PerfTelemetryService.ResolveBenchmarkVramMb(3072, 12579766272L) == 11997,
+                "VRAM-01 prefers 64-bit launcher 12GB VRAM over 32-bit DXGI 3072MB cap");
+            Expect(PerfTelemetryService.ResolveBenchmarkVramMb(3072, 6L * 1024 * 1024 * 1024) == 6144,
+                "VRAM-02 prefers 64-bit launcher 6GB VRAM over 32-bit DXGI 3072MB cap");
+            Expect(PerfTelemetryService.ResolveBenchmarkVramMb(3072, 0) == 3072,
+                "VRAM-03 falls back to benchmark VRAM when launcher VRAM is unavailable");
         }
         finally
         {
@@ -813,7 +825,8 @@ internal static class Program
                    GameConfigService.GetIniValue(safeIni, "graphics", "terrain_v2") == "0" &&
                    GameConfigService.GetIniValue(safeIni, "graphics", "pom_v2") == "0" &&
                    GameConfigService.GetIniValue(safeIni, "graphics", "castle_weather") == "0" &&
-                   GameConfigService.GetIniValue(safeIni, "graphics", "water_v2") == "0" &&
+                   GameConfigService.GetIniValue(safeIni, "graphics", "water_p4") == "1" &&
+                   GameConfigService.GetIniValue(safeIni, "graphics", "water_v2") == "1" &&
                    GameConfigService.GetIniValue(safeIni, "graphics", "high_lod_mode") == "0" &&
                    GameConfigService.GetIniValue(safeIni, "graphics", "normal_mode") == "1" &&
                    safeConf.Contains("# d3d9.customVendorId = 1002") &&
@@ -856,13 +869,13 @@ internal static class Program
             // 8) Radeon HD 5450 (512MB) recommendation & Low-VRAM Native fallback overrides
             var hd5450Profile = GraphicsPresetService.GetSimulatedProfiles().First(p => p.Id == "potato_hd5450").Profile!;
             var hd5450Rec = GraphicsPresetService.Recommend(hd5450Profile);
-            Expect(hd5450Rec.Preset == GraphicsPresetId.Potato && hd5450Rec.Profile.BloomMode == 0 &&
+            Expect(hd5450Rec.Preset == GraphicsPresetId.Potato && hd5450Rec.Profile.BloomMode == 3 &&
                    hd5450Rec.Profile.LightV2 && hd5450Rec.Profile.ReliefP6 && hd5450Rec.Profile.ShadowResolution == 1024 &&
                    !hd5450Rec.Profile.TreeNatural && hd5450Rec.Profile.LodBias == 0.00f && hd5450Rec.Profile.UiCacheKeepMb == 128,
                 "FIX-12 HD 5450 recommends Compatibility (Potato) preset with low-VRAM shimmer-free defaults");
             GraphicsPresetService.ApplySafeFallbackOverrides(tmpDir, isNativeD3d9: true, isLegacyAmd: true, xmlPathOverride: xmlPath, isLowVram: true);
             var lowVramIni = File.ReadAllText(iniPath);
-            Expect(GameConfigService.GetIniValue(lowVramIni, "graphics", "bloom_mode") == "0" &&
+            Expect(GameConfigService.GetIniValue(lowVramIni, "graphics", "bloom_mode") == "3" &&
                    GameConfigService.GetIniValue(lowVramIni, "graphics", "light_v2") == "1" &&
                    GameConfigService.GetIniValue(lowVramIni, "graphics", "relief_p6") == "1" &&
                    GameConfigService.GetIniValue(lowVramIni, "shadows", "resolution") == "1024" &&

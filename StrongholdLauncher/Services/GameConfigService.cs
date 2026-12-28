@@ -175,6 +175,8 @@ public sealed class GameConfigService
         if (trailingEmpty) lines.RemoveAt(lines.Count - 1);
 
         var rxActiveCache = new Regex(@"^([ \t]*)d3d9\.(?:cachedWriteOnlyBuffers|cachedDynamicBuffers)[ \t]*=.*$", RegexOptions.IgnoreCase);
+        var rxV3ActiveKey = new Regex(@"^([ \t]*)(dxvk\.(?:enableMemoryDefrag|latencySleep)[ \t]*=.*)$", RegexOptions.IgnoreCase);
+        var rxV3TaggedKey = new Regex(@"^([ \t]*)#[ \t]*\[v3-only\][ \t]*(dxvk\.(?:enableMemoryDefrag|latencySleep)[ \t]*=.*)$", RegexOptions.IgnoreCase);
         bool inserted = false;
         var outLines = new List<string>(lines.Count + 1);
         foreach (var line in lines)
@@ -189,6 +191,24 @@ public sealed class GameConfigService
                 }
                 // Drop any additional/duplicate active cached*Buffers lines.
                 continue;
+            }
+            if (tier == DxvkTier.V2_4)
+            {
+                var mv3 = rxV3ActiveKey.Match(line);
+                if (mv3.Success)
+                {
+                    outLines.Add($"{mv3.Groups[1].Value}# [v3-only] {mv3.Groups[2].Value}");
+                    continue;
+                }
+            }
+            else
+            {
+                var mtag = rxV3TaggedKey.Match(line);
+                if (mtag.Success)
+                {
+                    outLines.Add($"{mtag.Groups[1].Value}{mtag.Groups[2].Value}");
+                    continue;
+                }
             }
             outLines.Add(line);
         }
