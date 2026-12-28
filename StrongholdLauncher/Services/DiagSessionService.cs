@@ -18,6 +18,11 @@ public sealed class DiagSessionContext
     public string Reason { get; init; } = string.Empty;
     public string BisectMode { get; init; } = "none";
     public bool AppliedCompatDxvkConf { get; init; }
+    public bool EnableGpuProbe { get; init; }
+    public bool EnableFunctionTimes { get; init; }
+    public bool EnableDeepProfile { get; init; }
+    public bool EnableFrametimes { get; init; }
+    public bool EnableFreezeWatch { get; init; }
     public ApiClient.DiagnosticsPolicyDto? Policy { get; init; }
 }
 
@@ -65,6 +70,7 @@ public static class DiagSessionService
     internal static DiagSessionContext LoadPendingContext(string gameDir)
     {
         string sid = string.Empty, reason = "startup_recovery", bisect = "none";
+        bool gpuProbe = false, fnTimes = false, deepProf = false, ftCsv = false, fwWatch = false;
         void ReadFrom(string path)
         {
             if (!File.Exists(path)) return;
@@ -82,6 +88,11 @@ public static class DiagSessionService
                     r.TryGetProperty("bisect_mode", out var bm) && bm.ValueKind == JsonValueKind.String &&
                     !string.IsNullOrWhiteSpace(bm.GetString()))
                     bisect = bm.GetString()!.Trim().ToLowerInvariant();
+                if (r.TryGetProperty("enable_gpuprobe", out var eg) && eg.ValueKind == JsonValueKind.True) gpuProbe = true;
+                if (r.TryGetProperty("enable_functiontimes", out var ef) && ef.ValueKind == JsonValueKind.True) fnTimes = true;
+                if (r.TryGetProperty("enable_deepprofile", out var ed) && ed.ValueKind == JsonValueKind.True) deepProf = true;
+                if (r.TryGetProperty("enable_frametimes", out var et) && et.ValueKind == JsonValueKind.True) ftCsv = true;
+                if (r.TryGetProperty("enable_freezewatch", out var ew) && ew.ValueKind == JsonValueKind.True) fwWatch = true;
             }
             catch { }
         }
@@ -92,7 +103,12 @@ public static class DiagSessionService
             Armed = true,
             SessionId = sid,
             Reason = reason,
-            BisectMode = bisect
+            BisectMode = bisect,
+            EnableGpuProbe = gpuProbe,
+            EnableFunctionTimes = fnTimes,
+            EnableDeepProfile = deepProf,
+            EnableFrametimes = ftCsv,
+            EnableFreezeWatch = fwWatch
         };
     }
 
@@ -152,7 +168,7 @@ public static class DiagSessionService
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(2500));
-            policy = await api.GetDiagnosticsPolicyAsync(cts.Token).ConfigureAwait(false);
+            policy = await api.GetDiagnosticsPolicyAsync(username, deviceId, cts.Token).ConfigureAwait(false);
         }
         catch { }
 
@@ -175,6 +191,22 @@ public static class DiagSessionService
         var reason = string.IsNullOrWhiteSpace(policy.Reason) ? "policy_targeted" : policy.Reason.Trim();
         var bisectMode = string.IsNullOrWhiteSpace(policy.BisectMode) ? "none" : policy.BisectMode.Trim().ToLowerInvariant();
 
+        bool gpuProbe = policy.EnableGpuProbe ?? false;
+        bool fnTimes = policy.EnableFunctionTimes ?? false;
+        bool deepProf = policy.EnableDeepProfile ?? false;
+        bool ftCsv = policy.EnableFrametimes ?? false;
+        bool fwWatch = policy.EnableFreezeWatch ?? false;
+
+        // Clear stale profiler outputs from previous runs only for profilers armed in this session.
+        void DeleteStale(string fileName)
+        {
+            try { var p = Path.Combine(gameDir, fileName); if (File.Exists(p)) File.Delete(p); } catch { }
+        }
+        if (gpuProbe) DeleteStale("gpu_frames.csv");
+        if (deepProf) DeleteStale("profile_report.txt");
+        if (ftCsv) DeleteStale("frametimes.csv");
+        if (fwWatch) DeleteStale("freeze_report.log");
+
         var cfg = new
         {
             session_id = sessionId,
@@ -184,7 +216,12 @@ public static class DiagSessionService
             capture_screenshots = policy.CaptureScreenshots ?? true,
             auto_bisect = policy.AutoBisect ?? true,
             black_screen_detect = policy.BlackScreenDetect ?? true,
-            flicker_detect = policy.FlickerDetect ?? true
+            flicker_detect = policy.FlickerDetect ?? true,
+            enable_gpuprobe = gpuProbe,
+            enable_functiontimes = fnTimes,
+            enable_deepprofile = deepProf,
+            enable_frametimes = ftCsv,
+            enable_freezewatch = fwWatch
         };
 
         try
@@ -208,6 +245,11 @@ public static class DiagSessionService
             Reason = reason,
             BisectMode = bisectMode,
             AppliedCompatDxvkConf = compatApplied,
+            EnableGpuProbe = gpuProbe,
+            EnableFunctionTimes = fnTimes,
+            EnableDeepProfile = deepProf,
+            EnableFrametimes = ftCsv,
+            EnableFreezeWatch = fwWatch,
             Policy = policy
         };
     }
@@ -322,6 +364,11 @@ public static class DiagSessionService
                     Reason = string.IsNullOrWhiteSpace(ctx.Reason) ? recovered.Reason : ctx.Reason,
                     BisectMode = ctx.BisectMode == "none" ? recovered.BisectMode : ctx.BisectMode,
                     AppliedCompatDxvkConf = ctx.AppliedCompatDxvkConf,
+                    EnableGpuProbe = ctx.EnableGpuProbe || recovered.EnableGpuProbe,
+                    EnableFunctionTimes = ctx.EnableFunctionTimes || recovered.EnableFunctionTimes,
+                    EnableDeepProfile = ctx.EnableDeepProfile || recovered.EnableDeepProfile,
+                    EnableFrametimes = ctx.EnableFrametimes || recovered.EnableFrametimes,
+                    EnableFreezeWatch = ctx.EnableFreezeWatch || recovered.EnableFreezeWatch,
                     Policy = ctx.Policy
                 };
             }
@@ -379,14 +426,29 @@ public static class DiagSessionService
                 files.Add(("system_gpu_events.txt", "text/plain", Encoding.UTF8.GetBytes(evText)));
             }
 
+            int sh2LogCap = (ctx.EnableGpuProbe || ctx.EnableFunctionTimes) ? 450_000 : 250_000;
             foreach (var extra in new[] { "sh2perf.log", "StrongholdLegends_d3d9.log", "dxvk.conf", "freeze_report.log" })
             {
                 var ep = Path.Combine(gameDir, extra);
                 if (!File.Exists(ep)) continue;
-                var bytes = await ReadBytesCappedAsync(ep, 250_000).ConfigureAwait(false);
+                var cap = extra == "sh2perf.log" ? sh2LogCap : 250_000;
+                var bytes = await ReadBytesCappedAsync(ep, cap).ConfigureAwait(false);
                 if (bytes.Length > 0)
                     files.Add((extra, "text/plain", bytes));
             }
+
+            async Task AttachIfEnabledAsync(bool enabled, string fileName, string contentType, int maxBytes)
+            {
+                if (!enabled) return;
+                var ep = Path.Combine(gameDir, fileName);
+                if (!File.Exists(ep)) return;
+                var bytes = await ReadBytesCappedAsync(ep, maxBytes).ConfigureAwait(false);
+                if (bytes.Length > 0)
+                    files.Add((fileName, contentType, bytes));
+            }
+            await AttachIfEnabledAsync(ctx.EnableDeepProfile, "profile_report.txt", "text/plain", 250_000).ConfigureAwait(false);
+            await AttachIfEnabledAsync(ctx.EnableGpuProbe, "gpu_frames.csv", "text/csv", 250_000).ConfigureAwait(false);
+            await AttachIfEnabledAsync(ctx.EnableFrametimes, "frametimes.csv", "text/csv", 300_000).ConfigureAwait(false);
 
             var diagRep = GameDiagnosticsService.AnalyzeGameDir(gameDir);
             foreach (var a in diagRep.Anomalies)
@@ -414,7 +476,15 @@ public static class DiagSessionService
                 anomalies,
                 hashes,
                 systemGpuEventCount = sysEvents.Count,
-                hasScreenshots = files.Any(f => f.FileName.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase))
+                hasScreenshots = files.Any(f => f.FileName.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)),
+                perfFlags = new
+                {
+                    gpuprobe = ctx.EnableGpuProbe,
+                    functiontimes = ctx.EnableFunctionTimes,
+                    deepprofile = ctx.EnableDeepProfile,
+                    frametimes = ctx.EnableFrametimes,
+                    freezewatch = ctx.EnableFreezeWatch
+                }
             };
             var metaJson = JsonSerializer.Serialize(metaObj, new JsonSerializerOptions { WriteIndented = true });
 
@@ -475,11 +545,19 @@ public static class DiagSessionService
                     bypassDedup: true);
             }
 
-            // Cleanup raw BMPs after conversion & archival
+            // Cleanup raw BMPs and session-armed profiler dumps after conversion & archival
             if (Directory.Exists(capDir))
             {
                 try { Directory.Delete(capDir, recursive: true); } catch { }
             }
+            void CleanupArmed(bool enabled, string fileName)
+            {
+                if (!enabled) return;
+                try { var p = Path.Combine(gameDir, fileName); if (File.Exists(p)) File.Delete(p); } catch { }
+            }
+            CleanupArmed(ctx.EnableDeepProfile, "profile_report.txt");
+            CleanupArmed(ctx.EnableGpuProbe, "gpu_frames.csv");
+            CleanupArmed(ctx.EnableFrametimes, "frametimes.csv");
             TelemetryService.Instance.LogLocalOnly("info", "game", "forensic_finalize_done",
                 $"Finalized forensic session '{ctx.SessionId}': files={files.Count} uploadedMultipart={uploadedMultipart} anomalies={(anomalies.Count == 0 ? "none" : string.Join(",", anomalies))}");
             return uploadedMultipart;

@@ -15,6 +15,9 @@ namespace StrongholdLauncher.Services;
 public static class PerfTelemetryService
 {
     public const string SummaryFileName = "perf_summary.json";
+    public const string BenchmarksDirName = "benchmarks";
+    public const string BenchmarksPendingSubdir = "pending";
+    public const string BenchmarksUploadedSubdir = "uploaded";
 
     private static readonly HashSet<string> AllowedIniSections = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -74,6 +77,12 @@ public static class PerfTelemetryService
                     presetUserModified, autoAppliedOnce,
                     selectedMonitorDevice, selectedRefreshRate,
                     gameVersion, minWriteUtc: launchUtc.AddSeconds(-2)).ConfigureAwait(false);
+                await TryUploadPendingBenchmarksAsync(
+                    api, gameDir, hw, cpuTier,
+                    selectedPreset, effectivePreset, recommendation,
+                    presetUserModified, autoAppliedOnce,
+                    selectedMonitorDevice, selectedRefreshRate,
+                    gameVersion).ConfigureAwait(false);
             }
             catch { }
         });
@@ -105,6 +114,12 @@ public static class PerfTelemetryService
                     presetUserModified, autoAppliedOnce,
                     selectedMonitorDevice, selectedRefreshRate,
                     gameVersion, minWriteUtc: null).ConfigureAwait(false);
+                await TryUploadPendingBenchmarksAsync(
+                    api, gameDir, hw, cpuTier,
+                    selectedPreset, effectivePreset, recommendation,
+                    presetUserModified, autoAppliedOnce,
+                    selectedMonitorDevice, selectedRefreshRate,
+                    gameVersion).ConfigureAwait(false);
             }
             catch { }
         });
@@ -356,6 +371,321 @@ public static class PerfTelemetryService
         {
             try { File.Delete(path); } catch { }
         }
+    }
+
+    /// <summary>
+    /// Uploads any pending benchmark JSON files written by sh2perf.asi under
+    /// <gameDir>\benchmarks\pending\*.json to the existing /api/telemetry/perf endpoint
+    /// (with full score/grade/phases/timeline embedded inside configJson and tagged mapName)
+    /// and moves successfully uploaded files to <gameDir>\benchmarks\uploaded\.
+    /// </summary>
+    public static async Task<int> TryUploadPendingBenchmarksAsync(
+        ApiClient api,
+        string gameDir,
+        HardwareProfile hw,
+        CpuTier cpuTier,
+        GraphicsPresetId selectedPreset,
+        GraphicsPresetId effectivePreset,
+        GraphicsRecommendation recommendation,
+        bool presetUserModified,
+        bool autoAppliedOnce,
+        string selectedMonitorDevice,
+        int selectedRefreshRate,
+        string gameVersion)
+    {
+        if (string.IsNullOrWhiteSpace(gameDir)) return 0;
+        var benchRoot = Path.Combine(gameDir, BenchmarksDirName);
+        var pendingDir = Path.Combine(benchRoot, BenchmarksPendingSubdir);
+        if (!Directory.Exists(pendingDir)) return 0;
+
+        string[] files;
+        try { files = Directory.GetFiles(pendingDir, "*.json", SearchOption.TopDirectoryOnly); }
+        catch { return 0; }
+        if (files.Length == 0) return 0;
+
+        var uploadedDir = Path.Combine(benchRoot, BenchmarksUploadedSubdir);
+        try { Directory.CreateDirectory(uploadedDir); } catch { }
+
+        var gpu = GraphicsPresetService.SelectBestGpu(hw);
+        string? deviceId = null;
+        try
+        {
+            var devPath = Path.Combine(LocalSettingsStore.AppDataDir, "device.id");
+            if (File.Exists(devPath))
+            {
+                var raw = (await File.ReadAllTextAsync(devPath).ConfigureAwait(false)).Trim();
+                if (raw.Length >= 4 && raw.Length <= 64) deviceId = raw;
+            }
+        }
+        catch { }
+
+        var targetMon = ResolveTargetMonitor(hw, selectedMonitorDevice);
+        var sh2perfSnap = ReadSanitizedIni(Path.Combine(gameDir, "sh2perf.ini"));
+        var dxvkSnap = ReadSanitizedDxvk(Path.Combine(gameDir, "dxvk.conf"));
+        var xmlSnap = ReadSanitizedGraphicsXml(GraphicsPresetService.DefaultGraphicsXmlPath);
+        var diag = GameDiagnosticsService.AnalyzeGameDir(gameDir);
+
+        int uploadedCount = 0;
+        foreach (var filePath in files.OrderBy(f => f, StringComparer.OrdinalIgnoreCase).Take(16))
+        {
+            try
+            {
+                var json = await File.ReadAllTextAsync(filePath).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(json)) continue;
+
+                using var doc = JsonDocument.Parse(json);
+                var r = doc.RootElement;
+                if (r.ValueKind != JsonValueKind.Object) continue;
+
+                int IntProp(string name) => r.TryGetProperty(name, out var e) && e.TryGetInt32(out var v) ? v : 0;
+                double DblProp(string name) => r.TryGetProperty(name, out var e) && e.TryGetDouble(out var v) ? v : 0.0;
+                string StrProp(string name) => r.TryGetProperty(name, out var e) && e.ValueKind == JsonValueKind.String ? (e.GetString() ?? string.Empty) : string.Empty;
+
+                int sampleFrames = IntProp("sample_frames");
+                double gameplaySec = DblProp("gameplay_sec");
+                if (sampleFrames < 60 || gameplaySec < 5.0)
+                {
+                    // Corrupted or aborted run — move out of pending queue cleanly
+                    MoveFileOverwrite(filePath, Path.Combine(uploadedDir, Path.GetFileName(filePath) + ".invalid"));
+                    continue;
+                }
+
+                var scenarioId = StrProp("scenario_id");
+                if (string.IsNullOrWhiteSpace(scenarioId)) scenarioId = "legends_siege_v1";
+                var mapName = StrProp("map_name").Trim();
+                var taggedMap = string.IsNullOrEmpty(mapName) ? $"BENCH:{scenarioId}" : $"BENCH:{scenarioId}:{mapName}";
+                if (taggedMap.Length > 96) taggedMap = taggedMap[..96];
+
+                string? frameHistJson = null;
+                if (r.TryGetProperty("hist16", out var hEl) && hEl.ValueKind == JsonValueKind.Array)
+                    frameHistJson = hEl.GetRawText();
+
+                var isBorderless = IntProp("is_borderless") != 0;
+                var displayMode = StrProp("display_mode");
+                if (string.IsNullOrWhiteSpace(displayMode))
+                    displayMode = isBorderless ? "borderless" : "fullscreen";
+
+                var configObj = new
+                {
+                    isBenchmark = true,
+                    benchmark = new
+                    {
+                        schemaVersion = IntProp("schema_version"),
+                        runId = StrProp("run_id"),
+                        timestampUtc = StrProp("timestamp_utc"),
+                        scenarioId,
+                        scenarioVersion = IntProp("scenario_version"),
+                        mapName,
+                        integrity = StrProp("integrity"),
+                        settingsHash = StrProp("settings_hash"),
+                        score = IntProp("score"),
+                        grade = StrProp("grade"),
+                        bottleneck = StrProp("bottleneck"),
+                        loadTimeMs = DblProp("load_time_ms"),
+                        spawnedUnits = IntProp("spawned_units"),
+                        fpsMin = DblProp("fps_min"),
+                        fpsMax = DblProp("fps_max"),
+                        vsyncCapped = IntProp("vsync_capped") != 0,
+                        uncappedEstFps = DblProp("uncapped_est_fps"),
+                        uncappedCpuFps = DblProp("uncapped_cpu_fps"),
+                        uncappedGpuFps = DblProp("uncapped_gpu_fps"),
+                        gpuAvgMs = DblProp("gpu_avg_ms"),
+                        gpuP95Ms = DblProp("gpu_p95_ms"),
+                        gpuP99Ms = DblProp("gpu_p99_ms"),
+                        gpuMaxMs = DblProp("gpu_max_ms"),
+                        gpuFps1PctLow = DblProp("gpu_fps_1pct_low"),
+                        frameAvgMs = DblProp("frame_avg_ms"),
+                        frameP999Ms = DblProp("frame_p999_ms"),
+                        frameStdDevMs = DblProp("frame_stddev_ms"),
+                        frameJitterPct = DblProp("frame_jitter_pct"),
+                        rendererBackend = StrProp("renderer_backend"),
+                        features = r.TryGetProperty("features", out var featEl) ? featEl.Clone() : default(JsonElement?),
+                        phases = r.TryGetProperty("phases", out var phEl) ? phEl.Clone() : default(JsonElement?),
+                        profiler = r.TryGetProperty("profiler", out var profEl) ? profEl.Clone() : default(JsonElement?),
+                        timeline = r.TryGetProperty("timeline", out var tlEl) ? tlEl.Clone() : default(JsonElement?)
+                    },
+                    sh2perf = sh2perfSnap,
+                    dxvk = dxvkSnap,
+                    xml = xmlSnap,
+                    session = new
+                    {
+                        selectedPreset = selectedPreset.ToString(),
+                        effectivePreset = effectivePreset.ToString(),
+                        recommendedPreset = recommendation.Preset.ToString(),
+                        autoGpuScore = recommendation.GpuScore,
+                        autoCpuScore = recommendation.CpuScore,
+                        userModified = presetUserModified,
+                        autoAppliedOnce,
+                        requestedMonitor = selectedMonitorDevice,
+                        requestedRefreshHz = selectedRefreshRate,
+                        displayMode,
+                        d3d9Mode = diag.D3d9Mode,
+                        rendererBackend = StrProp("renderer_backend").Length > 0 ? StrProp("renderer_backend") : diag.RendererBackend,
+                        dxvkVariant = diag.DxvkVariantMatched,
+                        isPrimaryMonitor = targetMon?.IsPrimary ?? true
+                    }
+                };
+
+                var configJson = JsonSerializer.Serialize(configObj);
+                if (configJson.Length > 24_000)
+                {
+                    // Drop timeline first so score/phases/CPU+GPU profiler always fit cleanly under 24KB
+                    var compactObj = new
+                    {
+                        isBenchmark = true,
+                        benchmark = new
+                        {
+                            schemaVersion = IntProp("schema_version"),
+                            runId = StrProp("run_id"),
+                            timestampUtc = StrProp("timestamp_utc"),
+                            scenarioId,
+                            scenarioVersion = IntProp("scenario_version"),
+                            mapName,
+                            integrity = StrProp("integrity"),
+                            settingsHash = StrProp("settings_hash"),
+                            score = IntProp("score"),
+                            grade = StrProp("grade"),
+                            bottleneck = StrProp("bottleneck"),
+                            loadTimeMs = DblProp("load_time_ms"),
+                            spawnedUnits = IntProp("spawned_units"),
+                            vsyncCapped = IntProp("vsync_capped") != 0,
+                            uncappedEstFps = DblProp("uncapped_est_fps"),
+                            gpuAvgMs = DblProp("gpu_avg_ms"),
+                            gpuP99Ms = DblProp("gpu_p99_ms"),
+                            fpsMin = DblProp("fps_min"),
+                            fpsMax = DblProp("fps_max"),
+                            frameAvgMs = DblProp("frame_avg_ms"),
+                            frameP999Ms = DblProp("frame_p999_ms"),
+                            frameStdDevMs = DblProp("frame_stddev_ms"),
+                            frameJitterPct = DblProp("frame_jitter_pct"),
+                            rendererBackend = StrProp("renderer_backend"),
+                            features = r.TryGetProperty("features", out var featEl2) ? featEl2.Clone() : default(JsonElement?),
+                            phases = r.TryGetProperty("phases", out var phEl2) ? phEl2.Clone() : default(JsonElement?),
+                            profiler = r.TryGetProperty("profiler", out var profEl2) ? profEl2.Clone() : default(JsonElement?)
+                        },
+                        sh2perf = sh2perfSnap,
+                        dxvk = dxvkSnap
+                    };
+                    configJson = JsonSerializer.Serialize(compactObj);
+                    if (configJson.Length > 24_000)
+                    {
+                        // Final fallback: drop verbose hotspot stacks/xml if still above 24KB
+                        var minimalObj = new
+                        {
+                            isBenchmark = true,
+                            benchmark = new
+                            {
+                                schemaVersion = IntProp("schema_version"),
+                                runId = StrProp("run_id"),
+                                scenarioId,
+                                scenarioVersion = IntProp("scenario_version"),
+                                mapName,
+                                integrity = StrProp("integrity"),
+                                score = IntProp("score"),
+                                grade = StrProp("grade"),
+                                bottleneck = StrProp("bottleneck"),
+                                vsyncCapped = IntProp("vsync_capped") != 0,
+                                uncappedEstFps = DblProp("uncapped_est_fps"),
+                                gpuAvgMs = DblProp("gpu_avg_ms"),
+                                gpuP99Ms = DblProp("gpu_p99_ms"),
+                                spawnedUnits = IntProp("spawned_units"),
+                                phases = r.TryGetProperty("phases", out var phEl3) ? phEl3.Clone() : default(JsonElement?)
+                            }
+                        };
+                        configJson = JsonSerializer.Serialize(minimalObj);
+                        if (configJson.Length > 24_000) configJson = configJson[..24_000];
+                    }
+                }
+
+                var payload = new
+                {
+                    deviceId,
+                    gpuName = !string.IsNullOrWhiteSpace(StrProp("gpu_name")) ? StrProp("gpu_name") : (gpu?.Name ?? "Unknown GPU"),
+                    gpuVendorId = (long)(IntProp("gpu_vendor_id") != 0 ? IntProp("gpu_vendor_id") : (int)(gpu?.VendorId ?? 0)),
+                    gpuDeviceId = (long)(IntProp("gpu_device_id") != 0 ? IntProp("gpu_device_id") : (int)(gpu?.DeviceId ?? 0)),
+                    vramMb = IntProp("gpu_vram_mb") > 0 ? IntProp("gpu_vram_mb") : (gpu != null ? (int)Math.Round(gpu.DedicatedVramBytes / (1024.0 * 1024.0)) : 0),
+                    gpuDriver = string.IsNullOrWhiteSpace(gpu?.DriverVersion) ? null : gpu!.DriverVersion.Trim(),
+                    cpuName = !string.IsNullOrWhiteSpace(StrProp("cpu_name")) ? StrProp("cpu_name") : (hw.CpuName ?? "Unknown CPU"),
+                    physCores = IntProp("phys_cores") > 0 ? IntProp("phys_cores") : hw.PhysicalCores,
+                    logicalCores = IntProp("logical_cores") > 0 ? IntProp("logical_cores") : hw.LogicalCores,
+                    ramGb = DblProp("ram_gb") > 0.0 ? Math.Round(DblProp("ram_gb"), 1) : Math.Round(hw.TotalRamBytes / (1024.0 * 1024.0 * 1024.0), 1),
+                    cpuTier = !string.IsNullOrWhiteSpace(StrProp("asi_arch")) ? StrProp("asi_arch") : cpuTier switch
+                    {
+                        CpuTier.Avx512 => "AVX-512",
+                        CpuTier.Avx2 => "AVX2",
+                        _ => "SSE2"
+                    },
+                    osDesc = !string.IsNullOrWhiteSpace(StrProp("os_desc")) ? StrProp("os_desc") : (string.IsNullOrWhiteSpace(hw.OsDescription) ? null : hw.OsDescription.Trim()),
+                    monitorCount = hw.Monitors.Count,
+                    isPrimaryMonitor = targetMon?.IsPrimary ?? true,
+                    resW = IntProp("res_w"),
+                    resH = IntProp("res_h"),
+                    refreshHz = IntProp("refresh_hz"),
+                    isBorderless,
+                    displayMode,
+                    preset = effectivePreset.ToString(),
+                    presetSelected = selectedPreset.ToString(),
+                    recommendedPreset = recommendation.Preset.ToString(),
+                    autoGpuScore = recommendation.GpuScore,
+                    autoCpuScore = recommendation.CpuScore,
+                    presetUserModified,
+                    msaa = IntProp("msaa"),
+                    ssMode = IntProp("ss_mode"),
+                    shadowRes = IntProp("shadow_res"),
+                    mapName = taggedMap,
+                    isMp = false,
+                    mapSwitches = 0,
+                    avgUnits = DblProp("avg_units"),
+                    maxUnits = IntProp("max_units"),
+                    gameVersion = string.IsNullOrWhiteSpace(gameVersion) ? "unknown" : gameVersion,
+                    launcherVersion = LauncherUpdater.CurrentVersion,
+                    gameplaySec,
+                    sampleFrames,
+                    fpsAvg = DblProp("fps_avg"),
+                    fps1PctLow = DblProp("fps_1pct_low"),
+                    fps01PctLow = DblProp("fps_01pct_low"),
+                    worst1sFps = DblProp("worst_1s_fps"),
+                    frameP50Ms = DblProp("frame_p50_ms"),
+                    frameP95Ms = DblProp("frame_p95_ms"),
+                    frameP99Ms = DblProp("frame_p99_ms"),
+                    peakFrameMs = DblProp("peak_frame_ms"),
+                    workAvgMs = DblProp("work_avg_ms"),
+                    workP50Ms = DblProp("work_p50_ms"),
+                    workP95Ms = DblProp("work_p95_ms"),
+                    workP99Ms = DblProp("work_p99_ms"),
+                    slow16Ms = IntProp("slow_16ms"),
+                    slow33Ms = IntProp("slow_33ms"),
+                    slow50Ms = IntProp("slow_50ms"),
+                    frameHistJson,
+                    configJson
+                };
+
+                var ok = await api.SendPerfReportAsync(payload).ConfigureAwait(false);
+                if (ok)
+                {
+                    MoveFileOverwrite(filePath, Path.Combine(uploadedDir, Path.GetFileName(filePath)));
+                    ++uploadedCount;
+                    TelemetryService.Instance.LogLocalOnly("info", "game", "benchmark_uploaded",
+                        $"Uploaded benchmark {Path.GetFileName(filePath)} (score={IntProp("score")}, grade={StrProp("grade")}, avg={DblProp("fps_avg"):F1} FPS)");
+                }
+            }
+            catch (Exception ex)
+            {
+                TelemetryService.Instance.LogLocalOnly("warning", "game", "benchmark_upload_error",
+                    $"Failed uploading benchmark '{Path.GetFileName(filePath)}'", ex);
+            }
+        }
+        return uploadedCount;
+    }
+
+    private static void MoveFileOverwrite(string src, string dst)
+    {
+        try
+        {
+            if (File.Exists(dst)) File.Delete(dst);
+            File.Move(src, dst);
+        }
+        catch { }
     }
 
     private static DisplayMonitorInfo? ResolveTargetMonitor(HardwareProfile hw, string selectedDevice)

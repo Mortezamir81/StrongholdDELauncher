@@ -1101,6 +1101,55 @@ internal static class Program
         Console.WriteLine("[DXVK-MIG] MigrateDisableForceSampleRateShading unit tests OK");
     }
 
+    private static void TestDiagPerfFlags()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), "shl_diag_perf_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(tmp);
+            File.WriteAllText(Path.Combine(tmp, "gpu_frames.csv"), "stale");
+            File.WriteAllText(Path.Combine(tmp, "profile_report.txt"), "stale");
+            File.WriteAllText(Path.Combine(tmp, "frametimes.csv"), "keep-me");
+            File.WriteAllText(Path.Combine(tmp, "freeze_report.log"), "stale");
+
+            var policy = new ApiClient.DiagnosticsPolicyDto
+            {
+                CollectUsers = ["behnamshaker"],
+                DiagSessionId = "hd5450_perf",
+                EnableGpuProbe = true,
+                EnableFunctionTimes = true,
+                EnableDeepProfile = true,
+                EnableFrametimes = false,
+                EnableFreezeWatch = true
+            };
+
+            var ctx = DiagSessionService.PrepareFromPolicy(tmp, policy, "behnamshaker", "dev1");
+            Expect(ctx.Armed && ctx.EnableGpuProbe && ctx.EnableFunctionTimes && ctx.EnableDeepProfile && !ctx.EnableFrametimes && ctx.EnableFreezeWatch,
+                "DIAG-PERF PrepareFromPolicy sets exact perf flags");
+            Expect(!File.Exists(Path.Combine(tmp, "gpu_frames.csv")), "DIAG-PERF deletes stale gpu_frames.csv when armed");
+            Expect(!File.Exists(Path.Combine(tmp, "profile_report.txt")), "DIAG-PERF deletes stale profile_report.txt when armed");
+            Expect(!File.Exists(Path.Combine(tmp, "freeze_report.log")), "DIAG-PERF deletes stale freeze_report.log when armed");
+            Expect(File.Exists(Path.Combine(tmp, "frametimes.csv")), "DIAG-PERF keeps non-armed frametimes.csv");
+
+            var json = File.ReadAllText(Path.Combine(tmp, DiagSessionService.SessionFileName));
+            Expect(json.Contains("\"enable_gpuprobe\": true") &&
+                   json.Contains("\"enable_functiontimes\": true") &&
+                   json.Contains("\"enable_deepprofile\": true") &&
+                   json.Contains("\"enable_frametimes\": false") &&
+                   json.Contains("\"enable_freezewatch\": true"),
+                "DIAG-PERF writes all 5 snake_case flags into diag_session.json");
+
+            var rec = DiagSessionService.LoadPendingContext(tmp);
+            Expect(rec.EnableGpuProbe && rec.EnableFunctionTimes && rec.EnableDeepProfile && !rec.EnableFrametimes && rec.EnableFreezeWatch,
+                "DIAG-PERF LoadPendingContext round-trips all 5 flags");
+        }
+        finally
+        {
+            try { Directory.Delete(tmp, recursive: true); } catch { }
+        }
+        Console.WriteLine("[DIAG-PERF] Remote deep profiling policy unit tests OK");
+    }
+
     private static int Main()
     {
         TestLnch01UpdateSecurityChecks();
@@ -1120,6 +1169,7 @@ internal static class Program
         TestForensicDiagnostics();
         TestPowerModeService();
         TestDxvkForceSrsMigration();
+        TestDiagPerfFlags();
 
         if (_failed == 0)
         {

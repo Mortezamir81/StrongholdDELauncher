@@ -293,6 +293,12 @@ public sealed class ApiClient : IDisposable
         public bool? AutoBisect { get; set; }
         public bool? BlackScreenDetect { get; set; }
         public bool? FlickerDetect { get; set; }
+        // Optional deep CPU/GPU performance profiling flags (default false — zero overhead unless explicitly targeted).
+        public bool? EnableGpuProbe { get; set; }
+        public bool? EnableFunctionTimes { get; set; }
+        public bool? EnableDeepProfile { get; set; }
+        public bool? EnableFrametimes { get; set; }
+        public bool? EnableFreezeWatch { get; set; }
         /// <summary>
         /// Optional temporary single-session override: "none", "compat_dxvk", "safe_shaders",
         /// "safe_ui", "no_lock_bypass", "no_fastpost", "vanilla_hooks".
@@ -300,14 +306,20 @@ public sealed class ApiClient : IDisposable
         public string? BisectMode { get; set; }
     }
 
-    public async Task<DiagnosticsPolicyDto?> GetDiagnosticsPolicyAsync(CancellationToken ct = default)
+    public async Task<DiagnosticsPolicyDto?> GetDiagnosticsPolicyAsync(
+        string? username = null,
+        string? deviceId = null,
+        CancellationToken ct = default)
     {
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
         try
         {
-            return await Http.GetFromJsonAsync<DiagnosticsPolicyDto>(
-                $"{BaseUrl}/api/telemetry/diagnostics-policy", timeoutCts.Token).ConfigureAwait(false);
+            var qs = new List<string>(2);
+            if (!string.IsNullOrWhiteSpace(username)) qs.Add($"username={Uri.EscapeDataString(username.Trim())}");
+            if (!string.IsNullOrWhiteSpace(deviceId)) qs.Add($"deviceId={Uri.EscapeDataString(deviceId.Trim())}");
+            var url = $"{BaseUrl}/api/telemetry/diagnostics-policy" + (qs.Count > 0 ? "?" + string.Join("&", qs) : string.Empty);
+            return await Http.GetFromJsonAsync<DiagnosticsPolicyDto>(url, timeoutCts.Token).ConfigureAwait(false);
         }
         catch
         {

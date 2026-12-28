@@ -1909,7 +1909,7 @@ public sealed partial class MainViewModel : ObservableObject
                 }
                 _gameCrashMonitor.MonitorGameProcess(
                     proc, Settings.GameInstallDir, Settings.InstalledGameVersion, launchUtc, Hardware,
-                    fetchPolicy: ct => _api.GetDiagnosticsPolicyAsync(ct),
+                    fetchPolicy: ct => _api.GetDiagnosticsPolicyAsync(_session?.Username, TelemetryService.Instance.DeviceId, ct),
                     username: _session?.Username,
                     api: _api,
                     diagCtx: diagCtx);
@@ -1932,7 +1932,7 @@ public sealed partial class MainViewModel : ObservableObject
                     $"Process.Start returned null for '{exePath}'; using name-based exit monitor fallback (diagArmed={diagCtx.Armed})");
                 _gameCrashMonitor.MonitorGameByNameFallback(
                     Settings.GameInstallDir, Settings.InstalledGameVersion, launchUtc, Hardware,
-                    fetchPolicy: ct => _api.GetDiagnosticsPolicyAsync(ct),
+                    fetchPolicy: ct => _api.GetDiagnosticsPolicyAsync(_session?.Username, TelemetryService.Instance.DeviceId, ct),
                     username: _session?.Username,
                     api: _api,
                     diagCtx: diagCtx);
