@@ -354,6 +354,17 @@ public sealed class GameCrashMonitorService
                 durationSec, exitCode, diagCtx ?? new DiagSessionContext()).ConfigureAwait(false);
         }
 
+        // Always flush any pending MP desync reports right after exit (covers fallback launches too)
+        if (api != null)
+        {
+            try
+            {
+                await DesyncUploadService.UploadPendingAsync(
+                    api, gameDir, hw, gameVersion, username, TelemetryService.Instance.DeviceId).ConfigureAwait(false);
+            }
+            catch { }
+        }
+
         var (events, maxRecId) = QueryWindowsCrashEvents(launchUtc.AddSeconds(-5), 0);
 
         bool abnormalExit = exitCode != 0;

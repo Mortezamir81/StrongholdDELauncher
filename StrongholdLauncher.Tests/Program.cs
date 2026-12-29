@@ -1163,6 +1163,64 @@ internal static class Program
         Console.WriteLine("[DIAG-PERF] Remote deep profiling policy unit tests OK");
     }
 
+    private static void TestDesyncUploadService()
+    {
+        var tmpDir = Path.Combine(Path.GetTempPath(), "shl_desync_test_" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            var sampleReport = """
+                {
+                  "schema": 1,
+                  "correlationId": "desync_112233445566_t1420",
+                  "trigger": "hash mismatch",
+                  "engineTick": 1420,
+                  "firstDivergence": {
+                    "detected": true,
+                    "tick": 1380,
+                    "primaryStage": "actors",
+                    "diffFields": "actors,rng_iter0,fpu_cw,asi_build"
+                  },
+                  "identity": { "peerId": 2, "isHost": false, "name": "ali" },
+                  "build": { "arch": "AVX2", "asi": "deadbeef01020304", "exe": "cafebabe05060708", "dragonfly": "1122334455667788", "d3d9": "9988776655443322" },
+                  "cpu": { "brand": "Intel Core i5-12400F" },
+                  "config": { "mpMode": "direct", "simParActive": true },
+                  "save": { "name": "MP_Auto_1.shl", "hash": "abcdef0123456789", "postLoadTick": 1200 },
+                  "loadSnapshot": { "file": "MP_Auto_1.shl" }
+                }
+                """;
+
+            var parsed = DesyncUploadService.ParseDesyncSummary(
+                sampleReport, "fallback_stem", tmpDir, null, "1.0.34", "ali", "dev-01");
+
+            Expect(parsed.SessionId == "desync_112233445566_t1420",
+                "DESYNC-01 preserves shared correlationId for multi-peer matching");
+            Expect(parsed.Reason == "mp_desync:hash_mismatch:actors",
+                "DESYNC-02 builds concise trigger:stage reason");
+            Expect(parsed.ErrorType == "DESYNC_ACTORS",
+                "DESYNC-03 builds searchable errorType");
+            foreach (var tag in new[] { "MP_DESYNC", "STAGE_ACTORS", "ACTORS_DIVERGENCE", "FPU_CW_MISMATCH", "ASI_BUILD_MISMATCH", "SIM_PARALLEL_ACTIVE", "POST_LOAD_DESYNC" })
+            {
+                Expect(parsed.Anomalies.Contains(tag), $"DESYNC-04 missing anomaly tag '{tag}'");
+            }
+            Expect(parsed.MetaJson.Contains("\"save\": \"abcdef0123456789\"") &&
+                   parsed.MetaJson.Contains("\"sh2perf.asi\": \"deadbeef01020304\""),
+                "DESYNC-05 embeds build and save hashes in diag-capture meta");
+
+            var rawIni = "[multiplayer]\nrelay=1.2.3.4:27055\nrelay_key=SUPER_SECRET_KEY\npassword = hunter2\ngamespeed=60\n";
+            var cleanIni = DesyncUploadService.SanitizeIniText(rawIni);
+            Expect(!cleanIni.Contains("SUPER_SECRET_KEY") && !cleanIni.Contains("hunter2") &&
+                   cleanIni.Contains("relay_key=<redacted>") && cleanIni.Contains("gamespeed=60"),
+                "DESYNC-06 scrubs secrets from attached sh2perf_ini.txt");
+
+            Console.WriteLine("[DESYNC] DesyncUploadService parsing, anomaly tagging & INI scrubbing OK");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
+    }
+
     private static int Main()
     {
         TestLnch01UpdateSecurityChecks();
@@ -1183,6 +1241,7 @@ internal static class Program
         TestPowerModeService();
         TestDxvkForceSrsMigration();
         TestDiagPerfFlags();
+        TestDesyncUploadService();
 
         if (_failed == 0)
         {

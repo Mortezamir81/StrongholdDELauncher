@@ -1644,6 +1644,9 @@ public sealed partial class MainViewModel : ObservableObject
                 _ = DiagSessionService.TryRecoverPendingOnStartupAsync(
                     _api, Settings.GameInstallDir, Hardware, Settings.InstalledGameVersion,
                     _session?.Username, TelemetryService.Instance.DeviceId);
+                DesyncUploadService.TryUploadPendingOnStartup(
+                    _api, Settings.GameInstallDir, Hardware, Settings.InstalledGameVersion,
+                    _session?.Username, TelemetryService.Instance.DeviceId);
                 PerfTelemetryService.TryUploadPendingOnStartup(
                     _api, Settings.GameInstallDir, Hardware, startupTier,
                     Settings.SelectedGraphicsPreset, startupPreset, _hwRecommendation,
@@ -1913,6 +1916,9 @@ public sealed partial class MainViewModel : ObservableObject
                     username: _session?.Username,
                     api: _api,
                     diagCtx: diagCtx);
+                DesyncUploadService.StartWatchingForProcess(
+                    proc, _api, Settings.GameInstallDir, Hardware, Settings.InstalledGameVersion,
+                    _session?.Username, TelemetryService.Instance.DeviceId);
                 if (!isSim)
                 {
                     var effPreset = Settings.SelectedGraphicsPreset == GraphicsPresetId.Auto
