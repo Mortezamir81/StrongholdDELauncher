@@ -281,6 +281,7 @@ public sealed class GraphicsPresetService
             NextGenEnabled = false,
             NextGenPreset = 1,
             UiCacheKeepMb = 1280,
+            UiMaxDim = 0,
             AnimRate = 4,
             SkinningThreads = 0,
             MaxAvailableMemoryMb = 4096
@@ -323,6 +324,7 @@ public sealed class GraphicsPresetService
             NextGenEnabled = false,
             NextGenPreset = 1,
             UiCacheKeepMb = 1024,
+            UiMaxDim = 0,
             AnimRate = 4,
             SkinningThreads = 0,
             MaxAvailableMemoryMb = 4096
@@ -360,6 +362,7 @@ public sealed class GraphicsPresetService
             NextGenEnabled = false,
             NextGenPreset = 1,
             UiCacheKeepMb = 640,
+            UiMaxDim = 0,
             AnimRate = 6,
             SkinningThreads = 0,
             MaxAvailableMemoryMb = 3072
@@ -397,6 +400,7 @@ public sealed class GraphicsPresetService
             NextGenEnabled = false,
             NextGenPreset = 1,
             UiCacheKeepMb = 384,
+            UiMaxDim = 2048,
             AnimRate = 6,
             SkinningThreads = 0,
             MaxAvailableMemoryMb = 2048
@@ -433,6 +437,7 @@ public sealed class GraphicsPresetService
             NextGenEnabled = false,
             NextGenPreset = 0,
             UiCacheKeepMb = 128,
+            UiMaxDim = 2048,
             AnimRate = 8,
             SkinningThreads = 0,
             MaxAvailableMemoryMb = 1536
@@ -499,7 +504,15 @@ public sealed class GraphicsPresetService
             }
         }
 
-        if (ramGb > 0 && ramGb <= 6.5)
+        if (ramGb > 0 && ramGb <= 3.5)
+        {
+            chosen = GraphicsPresetId.Potato;
+            profile = BuildPreset(chosen);
+            profile.UiCacheKeepMb = Math.Min(profile.UiCacheKeepMb, 128);
+            profile.UiMaxDim = 2048;
+            reason += " • بهینه‌شده برای رم پایین (≤۳GB)";
+        }
+        else if (ramGb > 0 && ramGb <= 6.5)
         {
             profile.UiCacheKeepMb = Math.Min(profile.UiCacheKeepMb, 256);
             if (chosen < GraphicsPresetId.Low)
@@ -832,6 +845,7 @@ public sealed class GraphicsPresetService
             p.NextGenEnabled = ReadBool(text, "nextgen", "enabled", p.NextGenEnabled);
             p.NextGenPreset = ReadInt(text, "nextgen", "preset", p.NextGenPreset, 0, 4);
             p.UiCacheKeepMb = ReadInt(text, "uicache", "keepmb", p.UiCacheKeepMb, 128, 1536);
+            p.UiMaxDim = ReadInt(text, "uicache", "maxdim", p.UiMaxDim, 0, 4096);
             p.AnimRate = ReadInt(text, "animation", "rate", p.AnimRate, 1, 8);
             p.SkinningThreads = ReadInt(text, "skinning", "threads", p.SkinningThreads, 0, 8);
         }
@@ -915,6 +929,7 @@ public sealed class GraphicsPresetService
         text = GameConfigService.SetIniValue(text, "nextgen", "enabled", p.NextGenEnabled ? "1" : "0");
         text = GameConfigService.SetIniValue(text, "nextgen", "preset", Math.Clamp(p.NextGenPreset, 0, 4).ToString());
         text = GameConfigService.SetIniValue(text, "uicache", "keepmb", Math.Clamp(p.UiCacheKeepMb, 128, 1536).ToString());
+        text = GameConfigService.SetIniValue(text, "uicache", "maxdim", p.UiMaxDim <= 0 ? "0" : Math.Clamp(p.UiMaxDim, 512, 4096).ToString());
         text = GameConfigService.SetIniValue(text, "animation", "rate", Math.Clamp(p.AnimRate, 1, 8).ToString());
         text = GameConfigService.SetIniValue(text, "skinning", "threads", Math.Clamp(p.SkinningThreads, 0, 8).ToString());
 
@@ -965,6 +980,7 @@ public sealed class GraphicsPresetService
         {
             nextIni = GameConfigService.SetIniValue(nextIni, "ssaa", "enabled", "0");
             nextIni = GameConfigService.SetIniValue(nextIni, "uicache", "keepmb", isLowVram ? "128" : "256");
+            nextIni = GameConfigService.SetIniValue(nextIni, "uicache", "maxdim", isLowVram ? "1024" : "2048");
             nextIni = GameConfigService.SetIniValue(nextIni, "uicache", "preload", "0");
             nextIni = GameConfigService.SetIniValue(nextIni, "preload", "textures", "0");
             nextIni = GameConfigService.SetIniValue(nextIni, "shadows", "resolution", "1024");
@@ -1200,7 +1216,7 @@ public sealed class GraphicsPresetService
         if (p.NextGenEnabled) flags.Add($"Atmo#{p.NextGenPreset}");
 
         return $"Preset: {GetPresetShortLabel(preset)} | AA: {aa} | GTAO: {ss} | Shadow: {p.ShadowResolution} (mode={p.ShadowMode}) | " +
-               $"LOD: {p.HighLodMode} | lodbias: {p.LodBias:0.00} | uicache: {p.UiCacheKeepMb}MB | animRate: 1/{p.AnimRate}\n" +
+               $"LOD: {p.HighLodMode} | lodbias: {p.LodBias:0.00} | uicache: {p.UiCacheKeepMb}MB (maxDim={(p.UiMaxDim > 0 ? p.UiMaxDim.ToString() : "auto")}) | animRate: 1/{p.AnimRate}\n" +
                $"Shaders: {(flags.Count > 0 ? string.Join(", ", flags) : "Minimal")}";
     }
 

@@ -209,6 +209,7 @@ public sealed class GraphicsProfileSettings
 
     // CPU & memory scaling
     public int UiCacheKeepMb { get; set; } = 1024;          // 128..1536
+    public int UiMaxDim { get; set; } = 0;                  // 0=auto (full on >3.2GB RAM, 2048 on low RAM), or 512..4096
     public int AnimRate { get; set; } = 4;                  // 1..8 (adaptive)
     public int SkinningThreads { get; set; } = 0;           // 0=auto
     public int MaxAvailableMemoryMb { get; set; } = 4096;   // dxvk.conf

@@ -207,8 +207,8 @@ internal static class Program
             var objFull = Path.Combine(objectsDir, sha[..2], $"{sha}.zst");
             bool isNew = !prevMap.TryGetValue("cache_builder.exe", out var oldCb);
             bool isChanged = !isNew && !string.Equals(oldCb!.Sha256, sha, StringComparison.OrdinalIgnoreCase);
-            if (isNew) added++;
-            else if (isChanged) changed++;
+            if (isNew) { added++; cacheAffected = true; }
+            else if (isChanged) { changed++; cacheAffected = true; }
             else unchanged++;
             long compSize = File.Exists(objFull) ? new FileInfo(objFull).Length : fi.Length;
             if (!File.Exists(objFull) && !dryRun)
@@ -358,7 +358,8 @@ internal static class Program
     private static bool TouchesCache(string rel)
         => rel.StartsWith("interface/", StringComparison.OrdinalIgnoreCase) ||
            rel.StartsWith("help/", StringComparison.OrdinalIgnoreCase) ||
-           rel.StartsWith("shaders/", StringComparison.OrdinalIgnoreCase);
+           rel.StartsWith("shaders/", StringComparison.OrdinalIgnoreCase) ||
+           rel.Equals("cache_builder.exe", StringComparison.OrdinalIgnoreCase);
 
     private static bool ShouldExclude(string rel, bool includeShaderCache)
     {

@@ -239,6 +239,7 @@ public sealed class GameConfigService
         updated = EnsureKey(updated, "preload", "audio", "1");
         updated = EnsureKey(updated, "uicache", "enabled", "1");
         updated = EnsureKey(updated, "uicache", "preload", "1");
+        updated = EnsureKey(updated, "uicache", "maxdim", "0");
         updated = EnsureKey(updated, "uiscale", "enabled", "1");
         updated = EnsureKey(updated, "uitext", "vcenterfix", "1");
         updated = EnsureKey(updated, "engine", "decouple", "1");
