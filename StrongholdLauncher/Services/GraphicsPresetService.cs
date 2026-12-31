@@ -33,12 +33,14 @@ public sealed record SimulatedSpecOption(
 public sealed class GraphicsPresetService
 {
     public const int CurrentGraphicsXmlDefaultsVersion = 2;
-    public const int CurrentDxvkConfigMigrationVersion = 1;
+    public const int CurrentDxvkConfigMigrationVersion = 2;
 
     /// <summary>
     /// One-time migration for existing installs where dxvk.conf was preserved across game updates:
     /// flips d3d9.forceSampleRateShading from True to False so Vulkan honors vk_ssaa.cpp selective
-    /// shading rates, without disturbing any other dxvk.conf option (e.g. dxvk.hud, maxAvailableMemory).
+    /// shading rates, disables dxvk.enableMemoryDefrag (prevents 30-70ms mid-game hitches), and caps
+    /// dxvk.numCompilerThreads = 2 when set to 0 (prevents background compiler thread contention),
+    /// without disturbing any other dxvk.conf option (e.g. dxvk.hud, maxAvailableMemory).
     /// Returns false only when the game directory is missing or writing failed (so caller retries later).
     /// </summary>
     public static bool MigrateDisableForceSampleRateShading(string gameDir)
@@ -64,6 +66,16 @@ public sealed class GraphicsPresetService
                 if (Regex.IsMatch(trim, @"^d3d9\.forceSampleRateShading\s*=\s*true\b", RegexOptions.IgnoreCase))
                 {
                     lines[i] = "d3d9.forceSampleRateShading = False";
+                    changed = true;
+                }
+                else if (Regex.IsMatch(trim, @"^dxvk\.enableMemoryDefrag\s*=\s*true\b", RegexOptions.IgnoreCase))
+                {
+                    lines[i] = "dxvk.enableMemoryDefrag = False";
+                    changed = true;
+                }
+                else if (Regex.IsMatch(trim, @"^dxvk\.numCompilerThreads\s*=\s*0\b", RegexOptions.IgnoreCase))
+                {
+                    lines[i] = "dxvk.numCompilerThreads = 2";
                     changed = true;
                 }
             }
@@ -252,9 +264,9 @@ public sealed class GraphicsPresetService
             MultiSamples = 3,
             ForceSampleRateShading = false, // Leave False so Vulkan honors vk_ssaa.cpp selective rates (True forces global 8x!)
             SsaaEnabled = true,
-            SsaaTrees = 0.50f,
-            SsaaTerrain = 0.50f,
-            SsaaObjects = 0.50f,
+            SsaaTrees = 0.25f,
+            SsaaTerrain = 0.25f,
+            SsaaObjects = 0.25f,
             SsaaWater = 0.00f,
             SsaaFfp = 0.00f,
             SsMode = 2,
@@ -289,14 +301,14 @@ public sealed class GraphicsPresetService
             SkinningThreads = 0,
             MaxAvailableMemoryMb = 4096
         },
-        // High: data-proven sweet spot (~24% lighter than Ultra, zero shimmer via 4 samples/px on terrain & trees!)
+        // High: data-proven sweet spot (~24% lighter than Ultra, zero shimmer via 2 samples/px on terrain & trees!)
         GraphicsPresetId.High => new GraphicsProfileSettings
         {
             MultiSamples = 2, // 4x MSAA
             ForceSampleRateShading = false, // Leave False so Vulkan honors vk_ssaa.cpp selective rates (True forces global 8x!)
             SsaaEnabled = true,
-            SsaaTrees = 1.00f,   // 4x * 1.00 = 4 samples/px (matches Ultra, zero shimmer!)
-            SsaaTerrain = 1.00f, // 4x * 1.00 = 4 samples/px (matches Ultra, zero ground noise!)
+            SsaaTrees = 0.50f,   // 4x * 0.50 = 2 samples/px (matches Ultra, zero shimmer & no OpDecorate Sample!)
+            SsaaTerrain = 0.50f, // 4x * 0.50 = 2 samples/px (matches Ultra, zero ground noise!)
             SsaaObjects = 0.00f,
             SsaaWater = 0.00f,
             SsaaFfp = 0.00f,

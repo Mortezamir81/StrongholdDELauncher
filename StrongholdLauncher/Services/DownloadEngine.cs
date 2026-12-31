@@ -1009,7 +1009,7 @@ public sealed class DownloadEngine
         CancellationToken ct)
     {
         var url = _api.BuildObjectUrl(gameId, rep.ObjectPath);
-        const int maxRetries = 4;
+        const int maxRetries = 6;
 
         for (int attempt = 1; attempt <= maxRetries; attempt++)
         {
@@ -1149,6 +1149,12 @@ public sealed class DownloadEngine
                 }
                 resp.EnsureSuccessStatusCode();
 
+                var range = resp.Content.Headers.ContentRange;
+                if (resp.StatusCode == HttpStatusCode.PartialContent &&
+                    (range?.From != existing || range.Unit != "bytes" ||
+                     (expectedLen > 0 && range.Length.HasValue && range.Length != expectedLen)))
+                    throw new IOException($"Invalid Content-Range {range} at offset {existing}.");
+
                 bool append = existing > 0 && resp.StatusCode == HttpStatusCode.PartialContent;
                 if (!append && existing > 0)
                 {
@@ -1167,6 +1173,7 @@ public sealed class DownloadEngine
                 {
                     stallCts.CancelAfter(ReadStallTimeout);
                     read = await net.ReadAsync(buf.AsMemory(0, buf.Length), stallCts.Token).ConfigureAwait(false);
+                    stallCts.CancelAfter(Timeout.InfiniteTimeSpan);
                     if (read <= 0) break;
 
                     await fs.WriteAsync(buf.AsMemory(0, read), ct).ConfigureAwait(false);
@@ -1202,7 +1209,8 @@ public sealed class DownloadEngine
             {
                 if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
                 onRetry();
-                await Task.Delay(TimeSpan.FromMilliseconds(400 * attempt), ct).ConfigureAwait(false);
+                var delayMs = Math.Min(4000, 500 * attempt * attempt);
+                await Task.Delay(TimeSpan.FromMilliseconds(delayMs), ct).ConfigureAwait(false);
             }
         }
         throw new IOException($"دانلود فایل '{displayName}' پس از {maxRetries} تلاش ناموفق بود.");

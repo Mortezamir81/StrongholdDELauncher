@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -697,6 +698,9 @@ public sealed class ApiClient : IDisposable
             };
         }
 
+        if (OperatingSystem.IsWindows() && !OperatingSystem.IsWindowsVersionAtLeast(6, 2))
+            handler.SslOptions.EnabledSslProtocols = System.Security.Authentication.SslProtocols.Tls12;
+
         var client = new HttpClient(handler)
         {
             DefaultRequestVersion = HttpVersion.Version20,
@@ -711,6 +715,9 @@ public sealed class ApiClient : IDisposable
 
     private static readonly HttpClient DohHttp = new(new SocketsHttpHandler
     {
+        SslOptions = { EnabledSslProtocols = OperatingSystem.IsWindows() && !OperatingSystem.IsWindowsVersionAtLeast(6, 2)
+            ? System.Security.Authentication.SslProtocols.Tls12
+            : System.Security.Authentication.SslProtocols.None },
         ConnectTimeout = TimeSpan.FromSeconds(3),
         PooledConnectionLifetime = TimeSpan.FromMinutes(5)
     })
@@ -784,11 +791,37 @@ public sealed class ApiClient : IDisposable
         return [];
     }
 
+    private static readonly ConcurrentDictionary<string, (IPAddress[] Ips, DateTime ExpiresUtc)> DohCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly SemaphoreSlim DohLookupLock = new(1, 1);
+
+    private static async Task<IPAddress[]> ResolveWithDohFallbackCachedAsync(string host, CancellationToken ct)
+    {
+        if (DohCache.TryGetValue(host, out var cached) && cached.ExpiresUtc > DateTime.UtcNow && cached.Ips.Length > 0)
+            return cached.Ips;
+
+        await DohLookupLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (DohCache.TryGetValue(host, out cached) && cached.ExpiresUtc > DateTime.UtcNow && cached.Ips.Length > 0)
+                return cached.Ips;
+
+            var ips = await ResolveWithDohFallbackAsync(host, ct).ConfigureAwait(false);
+            if (ips.Length > 0)
+                DohCache[host] = (ips, DateTime.UtcNow.AddMinutes(2));
+            return ips;
+        }
+        finally
+        {
+            DohLookupLock.Release();
+        }
+    }
+
     private static async ValueTask<Stream> ConnectWithDnsResilienceAsync(SocketsHttpConnectionContext ctx, CancellationToken ct)
     {
         var host = ctx.DnsEndPoint.Host;
         var port = ctx.DnsEndPoint.Port;
         IPAddress[] candidates;
+        bool usedDohCache = false;
 
         if (IPAddress.TryParse(host, out var literal))
         {
@@ -816,19 +849,20 @@ public sealed class ApiClient : IDisposable
                 }
             }
 
-            if (candidates.Length == 0 && lastDnsErr != null &&
+            if (candidates.Length == 0 &&
                 !host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
             {
-                var dohIps = await ResolveWithDohFallbackAsync(host, ct).ConfigureAwait(false);
+                var dohIps = await ResolveWithDohFallbackCachedAsync(host, ct).ConfigureAwait(false);
                 if (dohIps.Length > 0)
                 {
                     candidates = dohIps;
+                    usedDohCache = true;
                     TelemetryService.Instance.LogLocalOnly("warning", "network", "dns_doh_fallback",
-                        $"System DNS failed ({lastDnsErr.SocketErrorCode}) for {host}; resolved {dohIps.Length} IPv4 via DoH.");
+                        $"System DNS failed ({lastDnsErr?.SocketErrorCode ?? SocketError.NoData}) for {host}; resolved {dohIps.Length} IPv4 via DoH.");
                 }
                 else
                 {
-                    throw lastDnsErr;
+                    throw lastDnsErr ?? new SocketException((int)SocketError.NoData);
                 }
             }
             else if (candidates.Length == 0)
@@ -853,6 +887,8 @@ public sealed class ApiClient : IDisposable
                 if (ct.IsCancellationRequested) throw;
             }
         }
+        if (usedDohCache)
+            DohCache.TryRemove(host, out _);
         throw lastConnectErr ?? new SocketException((int)SocketError.HostUnreachable);
     }
 

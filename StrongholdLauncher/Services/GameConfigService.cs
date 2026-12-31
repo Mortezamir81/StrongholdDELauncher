@@ -175,10 +175,12 @@ public sealed class GameConfigService
         if (trailingEmpty) lines.RemoveAt(lines.Count - 1);
 
         var rxActiveCache = new Regex(@"^([ \t]*)d3d9\.(?:cachedWriteOnlyBuffers|cachedDynamicBuffers)[ \t]*=.*$", RegexOptions.IgnoreCase);
+        var rxMaxAvailMem = new Regex(@"^([ \t]*)(d3d9\.maxAvailableMemory[ \t]*=[ \t]*)(\d+)(.*)$", RegexOptions.IgnoreCase);
         var rxV3ActiveKey = new Regex(@"^([ \t]*)(dxvk\.(?:enableMemoryDefrag|latencySleep)[ \t]*=.*)$", RegexOptions.IgnoreCase);
         var rxV3TaggedKey = new Regex(@"^([ \t]*)#[ \t]*\[v3-only\][ \t]*(dxvk\.(?:enableMemoryDefrag|latencySleep)[ \t]*=.*)$", RegexOptions.IgnoreCase);
         bool inserted = false;
-        var outLines = new List<string>(lines.Count + 1);
+        bool hasMaxMem = false;
+        var outLines = new List<string>(lines.Count + 2);
         foreach (var line in lines)
         {
             var m = rxActiveCache.Match(line);
@@ -194,6 +196,15 @@ public sealed class GameConfigService
             }
             if (tier == DxvkTier.V2_4)
             {
+                var mm = rxMaxAvailMem.Match(line);
+                if (mm.Success && int.TryParse(mm.Groups[3].Value, out var memMb))
+                {
+                    hasMaxMem = true;
+                    // 32-bit DXVK 2.4.1 on older drivers / Intel iGPUs exhausts VA if allowed to report 3-4 GB.
+                    var capped = Math.Clamp(memMb, 1024, 2048);
+                    outLines.Add($"{mm.Groups[1].Value}{mm.Groups[2].Value}{capped}{mm.Groups[4].Value}");
+                    continue;
+                }
                 var mv3 = rxV3ActiveKey.Match(line);
                 if (mv3.Success)
                 {
@@ -214,6 +225,8 @@ public sealed class GameConfigService
         }
         if (!inserted)
             outLines.Add($"{targetKey} = True");
+        if (tier == DxvkTier.V2_4 && !hasMaxMem)
+            outLines.Add("d3d9.maxAvailableMemory = 2048");
 
         var updated = string.Join(eol, outLines) + (trailingEmpty ? eol : string.Empty);
         if (!string.Equals(updated, content, StringComparison.Ordinal))

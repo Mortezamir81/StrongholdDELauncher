@@ -513,13 +513,14 @@ internal static class Program
             // CRLF (\r\n) dxvk.conf must replace cachedWriteOnlyBuffers cleanly without keeping both keys
             // and comment out v3-only keys (enableMemoryDefrag / latencySleep) for DXVK v2.4.1.
             var confCrlf = Path.Combine(tmpGame, "dxvk_crlf.conf");
-            File.WriteAllText(confCrlf, "d3d9.presentInterval = 1\r\ndxvk.enableMemoryDefrag = True\r\nd3d9.cachedWriteOnlyBuffers = True\r\ndxvk.latencySleep = False\r\nd3d9.dpiAware = False\r\n");
+            File.WriteAllText(confCrlf, "d3d9.presentInterval = 1\r\nd3d9.maxAvailableMemory = 4096\r\ndxvk.enableMemoryDefrag = True\r\nd3d9.cachedWriteOnlyBuffers = True\r\ndxvk.latencySleep = False\r\nd3d9.dpiAware = False\r\n");
             GameConfigService.UpdateDxvkConfForTier(confCrlf, DxvkTier.V2_4);
             var crlfV2 = File.ReadAllText(confCrlf);
             Expect(crlfV2.Contains("d3d9.cachedDynamicBuffers = True", StringComparison.Ordinal) &&
+                   crlfV2.Contains("d3d9.maxAvailableMemory = 2048", StringComparison.Ordinal) &&
                    !crlfV2.Contains("d3d9.cachedWriteOnlyBuffers", StringComparison.Ordinal) &&
                    !System.Text.RegularExpressions.Regex.IsMatch(crlfV2, @"(?im)^[ \t]*dxvk\.(?:enableMemoryDefrag|latencySleep)[ \t]*="),
-                $"DXVK-09 CRLF switch to V2_4 left duplicate or v3-only key:\n{crlfV2}");
+                $"DXVK-09 CRLF switch to V2_4 left duplicate, uncapped memory, or v3-only key:\n{crlfV2}");
             GameConfigService.UpdateDxvkConfForTier(confCrlf, DxvkTier.V3_1);
             var crlfV3 = File.ReadAllText(confCrlf);
             Expect(crlfV3.Contains("d3d9.cachedWriteOnlyBuffers = True", StringComparison.Ordinal) &&
@@ -1140,6 +1141,9 @@ internal static class Program
                 "d3d9.forceSampleRateShading = True\r\n" +
                 "dxvk.hud = fps,frametimes\r\n" +
                 "d3d9.maxAvailableMemory = 3072\r\n" +
+                "# dxvk.enableMemoryDefrag = True\r\n" +
+                "dxvk.enableMemoryDefrag = True\r\n" +
+                "dxvk.numCompilerThreads = 0\r\n" +
                 "d3d9.forceSampleRateShading = true\r\n",
                 new UTF8Encoding(false));
 
@@ -1148,6 +1152,12 @@ internal static class Program
             var migrated = File.ReadAllText(dxvkPath);
             Expect(migrated.Contains("# d3d9.forceSampleRateShading = True"),
                 "DXVK-MIG preserves commented line");
+            Expect(migrated.Contains("# dxvk.enableMemoryDefrag = True"),
+                "DXVK-MIG preserves commented enableMemoryDefrag line");
+            Expect(System.Text.RegularExpressions.Regex.IsMatch(migrated, @"(?im)^\s*dxvk\.enableMemoryDefrag\s*=\s*False\b"),
+                "DXVK-MIG flipped active enableMemoryDefrag=True to False");
+            Expect(System.Text.RegularExpressions.Regex.IsMatch(migrated, @"(?im)^\s*dxvk\.numCompilerThreads\s*=\s*2\b"),
+                "DXVK-MIG changed active numCompilerThreads=0 to 2");
             Expect(!System.Text.RegularExpressions.Regex.IsMatch(migrated, @"(?im)^\s*d3d9\.forceSampleRateShading\s*=\s*true\b"),
                 "DXVK-MIG no active forceSampleRateShading=True left");
             Expect(System.Text.RegularExpressions.Regex.Matches(migrated, @"(?im)^\s*d3d9\.forceSampleRateShading\s*=\s*False\b").Count == 2,
