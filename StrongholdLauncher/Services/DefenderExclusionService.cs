@@ -65,6 +65,69 @@ public static class DefenderExclusionService
         }
     }
 
+    /// <summary>
+    /// Ensures we only pass a dedicated launcher folder to Windows Defender exclusions,
+    /// never a drive root or shared user/system folder (e.g. Downloads, Desktop, Program Files, Temp).
+    /// </summary>
+    internal static bool IsSafeDedicatedExclusionDir(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        string norm;
+        try { norm = NormalizePath(path); }
+        catch { return false; }
+
+        // Reject drive roots (e.g. "C:\").
+        var root = Path.GetPathRoot(norm);
+        if (!string.IsNullOrEmpty(root) && string.Equals(norm, root, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        var programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+
+        var forbiddenExactOrAncestor = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void AddForbidden(string? p)
+        {
+            if (string.IsNullOrWhiteSpace(p)) return;
+            try { forbiddenExactOrAncestor.Add(NormalizePath(p)); } catch { }
+        }
+
+        AddForbidden(userProfile);
+        if (!string.IsNullOrWhiteSpace(userProfile))
+        {
+            AddForbidden(Path.Combine(userProfile, "Downloads"));
+            AddForbidden(Path.Combine(userProfile, "OneDrive"));
+        }
+        AddForbidden(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+        AddForbidden(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory));
+        AddForbidden(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+        AddForbidden(Environment.GetFolderPath(Environment.SpecialFolder.CommonDocuments));
+        AddForbidden(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
+        AddForbidden(localAppData);
+        if (!string.IsNullOrWhiteSpace(localAppData))
+            AddForbidden(Path.Combine(localAppData, "Programs"));
+        AddForbidden(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData));
+        AddForbidden(Environment.GetFolderPath(Environment.SpecialFolder.Programs));
+        AddForbidden(programFiles);
+        AddForbidden(programFilesX86);
+        AddForbidden(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
+        AddForbidden(Environment.GetFolderPath(Environment.SpecialFolder.System));
+        AddForbidden(Environment.GetFolderPath(Environment.SpecialFolder.SystemX86));
+        AddForbidden(Path.GetTempPath());
+
+        foreach (var f in forbiddenExactOrAncestor)
+        {
+            if (string.Equals(norm, f, StringComparison.OrdinalIgnoreCase))
+                return false;
+            // Reject ancestors of forbidden roots (e.g. "C:\Users" or "C:\Program Files").
+            if (f.StartsWith(norm + "\\", StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+
+        return true;
+    }
+
     private static string NormalizePath(string path)
     {
         var full = Path.GetFullPath(path.Trim()).TrimEnd('\\');

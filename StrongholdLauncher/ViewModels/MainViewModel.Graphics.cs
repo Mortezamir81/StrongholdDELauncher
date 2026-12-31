@@ -14,7 +14,7 @@ public sealed partial class MainViewModel
         GraphicsPresetService.BuildPreset(GraphicsPresetId.High),
         0, 0, "نامشخص", "");
 
-    // Preset dropdown order matches GraphicsPresetId enum values 0..6
+    // Preset dropdown order matches GraphicsPresetId enum values 0..7
     public string[] GraphicsPresetOptions { get; } =
     [
         "تشخیص خودکار (پیشنهادی)",
@@ -23,7 +23,8 @@ public sealed partial class MainViewModel
         "Medium (متعادل — بهینه و زیبا)",
         "Low (سبک — سیستم‌های قدیمی)",
         "Compatibility (حداقل مصرف)",
-        "سفارشی (Custom)"
+        "سفارشی (Custom)",
+        "گرافیک اصلی بازی (Original — بدون ریمستر)"
     ];
 
     public string[] GfxMultiSampleOptions { get; } = ["خاموش", "2× MSAA", "4× MSAA (پیشنهادی High)", "8× MSAA (Ultra)"];
@@ -48,7 +49,7 @@ public sealed partial class MainViewModel
         get => _settingGraphicsPresetIndex;
         set
         {
-            if (SetProperty(ref _settingGraphicsPresetIndex, Math.Clamp(value, 0, 6)))
+            if (SetProperty(ref _settingGraphicsPresetIndex, Math.Clamp(value, 0, 7)))
             {
                 if (!_loadingGraphicsUi)
                 {
@@ -169,6 +170,7 @@ public sealed partial class MainViewModel
     public bool IsPresetLowSelected => Settings.SelectedGraphicsPreset == GraphicsPresetId.Low;
     public bool IsPresetPotatoSelected => Settings.SelectedGraphicsPreset == GraphicsPresetId.Potato;
     public bool IsPresetCustomSelected => Settings.SelectedGraphicsPreset == GraphicsPresetId.Custom;
+    public bool IsPresetOriginalSelected => Settings.SelectedGraphicsPreset == GraphicsPresetId.Original;
     public string QuickAutoButtonLabel => $"خودکار";
     public string QuickAutoSubLabel => $"پیشنهاد: {GraphicsPresetService.GetPresetShortLabel(_hwRecommendation.Preset)}";
 
@@ -692,7 +694,7 @@ public sealed partial class MainViewModel
 
     private void SaveGraphicsSettingsFromModal()
     {
-        var chosen = (GraphicsPresetId)Math.Clamp(_settingGraphicsPresetIndex, 0, 6);
+        var chosen = (GraphicsPresetId)Math.Clamp(_settingGraphicsPresetIndex, 0, 7);
         Settings.SelectedGraphicsPreset = chosen;
         if (chosen == GraphicsPresetId.Auto)
         {
@@ -765,7 +767,7 @@ public sealed partial class MainViewModel
 
     private void UpdateGraphicsTexts()
     {
-        var pid = (GraphicsPresetId)Math.Clamp(_settingGraphicsPresetIndex, 0, 6);
+        var pid = (GraphicsPresetId)Math.Clamp(_settingGraphicsPresetIndex, 0, 7);
         GraphicsPresetDescription = pid == GraphicsPresetId.Auto
             ? $"تشخیص برای سیستم شما: {GraphicsPresetService.GetPresetShortLabel(_hwRecommendation.Preset)} — {GraphicsPresetService.GetPresetDescriptionFa(_hwRecommendation.Preset)}"
             : GraphicsPresetService.GetPresetDescriptionFa(pid);
@@ -865,7 +867,9 @@ public sealed partial class MainViewModel
             2 => effectiveProf.SsV2 ? "GTAO v2" : "GTAO v1",
             _ => "Sun Only"
         };
-        GraphicsQuickSummary = $"{aaTxt}  •  Shadow {effectiveProf.ShadowResolution}  •  {aoTxt}  •  LOD Bias {effectiveProf.LodBias:0.00}";
+        GraphicsQuickSummary = effectiveProf.StartOriginal
+            ? "Original Textures  •  Classic Shaders  •  No AA  •  LOD Bias 0.00"
+            : $"{aaTxt}  •  Shadow {effectiveProf.ShadowResolution}  •  {aoTxt}  •  LOD Bias {effectiveProf.LodBias:0.00}";
         GraphicsQuickDescription = Settings.SelectedGraphicsPreset == GraphicsPresetId.Auto
             ? $"پیشنهاد هوشمند برای سیستم شما ({GraphicsPresetService.GetPresetShortLabel(_hwRecommendation.Preset)}): {GraphicsPresetService.GetPresetDescriptionFa(_hwRecommendation.Preset)}"
             : GraphicsPresetService.GetPresetDescriptionFa(effectivePreset);
@@ -877,6 +881,7 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(IsPresetLowSelected));
         OnPropertyChanged(nameof(IsPresetPotatoSelected));
         OnPropertyChanged(nameof(IsPresetCustomSelected));
+        OnPropertyChanged(nameof(IsPresetOriginalSelected));
         OnPropertyChanged(nameof(QuickAutoButtonLabel));
         OnPropertyChanged(nameof(QuickAutoSubLabel));
     }

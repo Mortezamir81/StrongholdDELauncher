@@ -216,6 +216,7 @@ public sealed class GraphicsPresetService
         GraphicsPresetId.Low => "Low (سبک — سیستم‌های قدیمی)",
         GraphicsPresetId.Potato => "Compatibility (حداقل مصرف)",
         GraphicsPresetId.Custom => "سفارشی (Custom)",
+        GraphicsPresetId.Original => "گرافیک اصلی بازی (Original — بدون ریمستر)",
         _ => "High"
     };
 
@@ -228,6 +229,7 @@ public sealed class GraphicsPresetService
         GraphicsPresetId.Low => "Low",
         GraphicsPresetId.Potato => "Compatibility",
         GraphicsPresetId.Custom => "Custom",
+        GraphicsPresetId.Original => "Original",
         _ => "High"
     };
 
@@ -239,6 +241,7 @@ public sealed class GraphicsPresetService
         GraphicsPresetId.Low => "مناسب سیستم‌های قدیمی‌تر: حفظ شفافیت درختان و بافت‌ها، نورپردازی ACES و سایه‌های سبک‌تر.",
         GraphicsPresetId.Potato => "حداکثر سازگاری برای سیستم‌های خیلی ضعیف یا گرافیک مجتمع، با حفظ بافت‌های ریمستر و نورپردازی سبک.",
         GraphicsPresetId.Custom => "تنظیمات دستی شما ذخیره شده و لانچر آن را بازنویسی نمی‌کند.",
+        GraphicsPresetId.Original => "اجرای بازی با بافت‌ها، رنگ‌بندی و نورپردازی اصلی نسخه کلاسیک (بدون ریمستر) — روی Native D3D9 هم بدون مصرف رم اضافی فعال می‌شود.",
         _ => "انتخاب خودکار بهترین کیفیت بر اساس کارت گرافیک، پردازنده، رم و رزولوشن مانیتور."
     };
 
@@ -441,6 +444,44 @@ public sealed class GraphicsPresetService
             AnimRate = 8,
             SkinningThreads = 0,
             MaxAvailableMemoryMb = 1536
+        },
+        GraphicsPresetId.Original => new GraphicsProfileSettings
+        {
+            MultiSamples = 0,
+            ForceSampleRateShading = false,
+            SsaaEnabled = false,
+            SsMode = 0,
+            SsV2 = false,
+            ShadowResolution = 1024,
+            ShadowMode = 1,
+            RtShadows = false,
+            LightP1 = false,
+            LightV2 = false,
+            PostP2 = false,
+            BloomMode = 0,
+            TreeV2 = false,
+            TreeP3 = false,
+            TreeV3 = false,
+            TreeNatural = false,
+            WaterP4 = false,
+            WaterV2 = false,
+            CliffP5 = false,
+            TerrainV2 = false,
+            BldgNormalsV2 = false,
+            NormalMode = 0,
+            ReliefP6 = false,
+            PomV2 = false,
+            CastleWeather = false,
+            HighLodMode = 0,
+            LodBias = 0.00f,
+            StartOriginal = true,
+            NextGenEnabled = false,
+            NextGenPreset = 0,
+            UiCacheKeepMb = 768,
+            UiMaxDim = 0,
+            AnimRate = 4,
+            SkinningThreads = 0,
+            MaxAvailableMemoryMb = 2048
         },
         _ => BuildPreset(GraphicsPresetId.High)
     };
@@ -842,6 +883,7 @@ public sealed class GraphicsPresetService
             p.ShadowResolution = NormalizeShadowRes(ReadInt(text, "shadows", "resolution", p.ShadowResolution, 512, 4096));
             p.ShadowMode = ReadInt(text, "shadows", "mode", p.ShadowMode, 1, 3);
             p.LodBias = ReadFloat(text, "textures", "lodbias", p.LodBias, -3f, 0f);
+            p.StartOriginal = ReadBool(text, "textureswap", "startoriginal", p.StartOriginal);
             p.NextGenEnabled = ReadBool(text, "nextgen", "enabled", p.NextGenEnabled);
             p.NextGenPreset = ReadInt(text, "nextgen", "preset", p.NextGenPreset, 0, 4);
             p.UiCacheKeepMb = ReadInt(text, "uicache", "keepmb", p.UiCacheKeepMb, 128, 1536);
@@ -926,6 +968,10 @@ public sealed class GraphicsPresetService
         text = GameConfigService.SetIniValue(text, "shadows", "resolution", NormalizeShadowRes(p.ShadowResolution).ToString());
         text = GameConfigService.SetIniValue(text, "shadows", "mode", Math.Clamp(p.ShadowMode, 1, 3).ToString());
         text = GameConfigService.SetIniValue(text, "textures", "lodbias", Math.Clamp(p.LodBias, -3f, 0f).ToString("0.00", CultureInfo.InvariantCulture));
+        if (p.StartOriginal)
+            text = GameConfigService.SetIniValue(text, "textureswap", "enabled", "1");
+        text = GameConfigService.SetIniValue(text, "textureswap", "startoriginal", p.StartOriginal ? "1" : "0");
+        text = GameConfigService.SetIniValue(text, "textureswap", "orig_direct", p.StartOriginal ? "1" : "0");
         text = GameConfigService.SetIniValue(text, "nextgen", "enabled", p.NextGenEnabled ? "1" : "0");
         text = GameConfigService.SetIniValue(text, "nextgen", "preset", Math.Clamp(p.NextGenPreset, 0, 4).ToString());
         text = GameConfigService.SetIniValue(text, "uicache", "keepmb", Math.Clamp(p.UiCacheKeepMb, 128, 1536).ToString());
@@ -1187,6 +1233,8 @@ public sealed class GraphicsPresetService
 
     public static string BuildDiffSummary(GraphicsPresetId preset, GraphicsProfileSettings p)
     {
+        if (p.StartOriginal)
+            return $"Preset: {GetPresetShortLabel(preset)} | Textures: Original (Classic 2006) | Shaders: Classic (Remaster OFF) | AA: Off | lodbias: 0.00";
         string aa = p.MultiSamples switch
         {
             3 => p.SsaaEnabled ? $"8× MSAA + SSAA ({p.SsaaTerrain:0.00}/{p.SsaaTrees:0.00}/{p.SsaaObjects:0.00})" : "8× MSAA",

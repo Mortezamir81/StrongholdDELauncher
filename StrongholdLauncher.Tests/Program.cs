@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using StrongholdLauncher.Core.Models;
@@ -749,12 +750,16 @@ internal static class Program
                 $"FIX-01 UpdateDxvkConfForTier dedup failed (dyn={dynCount}, wo={woCount}):\n{confAfter}");
 
             // 2) EnsureCompleteSh2PerfIni adds safe defaults without clobbering existing keys
+            //    and forces lockstep-critical simulation flags to identical values across all clients.
             var iniPath = Path.Combine(tmpDir, "sh2perf.ini");
             File.WriteAllText(iniPath, """
                 [graphics]
                 ss_mode=2
                 [modelcache]
                 enabled=1
+                [engine]
+                sim_reimpl=0
+                sim_parallel=0
                 """);
             Expect(GameConfigService.EnsureCompleteSh2PerfIni(tmpDir), "FIX-02 EnsureCompleteSh2PerfIni reports modified");
             var iniAfter = File.ReadAllText(iniPath);
@@ -763,7 +768,11 @@ internal static class Program
                    GameConfigService.GetIniValue(iniAfter, "diagnostics", "resources") == "0" &&
                    GameConfigService.GetIniValue(iniAfter, "diagnostics", "freezewatch") == "0" &&
                    GameConfigService.GetIniValue(iniAfter, "uiscale", "enabled") == "1" &&
-                   GameConfigService.GetIniValue(iniAfter, "engine", "fastpost") == "1",
+                   GameConfigService.GetIniValue(iniAfter, "engine", "fastpost") == "1" &&
+                   GameConfigService.GetIniValue(iniAfter, "engine", "simfast") == "1" &&
+                   GameConfigService.GetIniValue(iniAfter, "engine", "sim_parallel") == "1" &&
+                   GameConfigService.GetIniValue(iniAfter, "engine", "sim_reimpl") == "1" &&
+                   GameConfigService.GetIniValue(iniAfter, "engine", "sim_reimpl_e_mask") == "127",
                 $"FIX-02 EnsureCompleteSh2PerfIni values wrong:\n{iniAfter}");
             Expect(!GameConfigService.EnsureCompleteSh2PerfIni(tmpDir), "FIX-02 EnsureCompleteSh2PerfIni is idempotent");
 
@@ -882,6 +891,29 @@ internal static class Program
                    GameConfigService.GetIniValue(lowVramIni, "uicache", "keepmb") == "128" &&
                    GameConfigService.GetIniValue(lowVramIni, "native", "low_vram") == "1",
                 "FIX-12b ApplySafeFallbackOverrides applies low-VRAM settings cleanly");
+
+            // 8b) Original / Classic preset writes startoriginal=1 and switching back clears it to 0
+            var origSvc = new GraphicsPresetService();
+            var origPreset = GraphicsPresetService.BuildPreset(GraphicsPresetId.Original);
+            origSvc.ApplyToGameFiles(tmpDir, origPreset, xmlPathOverride: xmlPath);
+            var origModeIni = File.ReadAllText(iniPath);
+            Expect(origPreset.StartOriginal &&
+                   GameConfigService.GetIniValue(origModeIni, "textureswap", "enabled") == "1" &&
+                   GameConfigService.GetIniValue(origModeIni, "textureswap", "startoriginal") == "1" &&
+                   GameConfigService.GetIniValue(origModeIni, "textureswap", "orig_direct") == "1" &&
+                   GameConfigService.GetIniValue(origModeIni, "graphics", "light_v2") == "0" &&
+                   GameConfigService.GetIniValue(origModeIni, "graphics", "ss_mode") == "0",
+                "ORIG-01 Original preset writes startoriginal=1, orig_direct=1 and disables remaster flags");
+            GraphicsPresetService.ApplySafeFallbackOverrides(tmpDir, isNativeD3d9: true, isLegacyAmd: false, xmlPathOverride: xmlPath, isLowVram: true);
+            var origNativeIni = File.ReadAllText(iniPath);
+            Expect(GameConfigService.GetIniValue(origNativeIni, "textureswap", "startoriginal") == "1" &&
+                   GameConfigService.GetIniValue(origNativeIni, "textureswap", "orig_direct") == "1",
+                "ORIG-02 ApplySafeFallbackOverrides preserves startoriginal=1 and orig_direct=1 for Native D3D9");
+            origSvc.ApplyToGameFiles(tmpDir, GraphicsPresetService.BuildPreset(GraphicsPresetId.High), xmlPathOverride: xmlPath);
+            var highBackIni = File.ReadAllText(iniPath);
+            Expect(GameConfigService.GetIniValue(highBackIni, "textureswap", "startoriginal") == "0" &&
+                   GameConfigService.GetIniValue(highBackIni, "textureswap", "orig_direct") == "0",
+                "ORIG-03 Switching back to High resets startoriginal=0 and orig_direct=0");
 
             // 9) RendererBackend detection in diagnostics (DXVK 3.1.1 / DXVK 2.4.1 / Native D3D9)
             var diagDir = Path.Combine(tmpDir, "diag_renderer");
@@ -1221,6 +1253,357 @@ internal static class Program
         }
     }
 
+    private static void TestBenchmarkBundleUpload()
+    {
+        var tmpDir = Path.Combine(Path.GetTempPath(), "shl_bench_bundle_" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var pendDir = Path.Combine(tmpDir, PerfTelemetryService.BenchmarksDirName, PerfTelemetryService.BenchmarksPendingSubdir);
+            Directory.CreateDirectory(pendDir);
+
+            const string runId = "20261230030000_abcdef";
+            var rawJson = $$"""
+            {
+              "schema_version": 3,
+              "run_id": "{{runId}}",
+              "timestamp_utc": "2026-12-30T03:00:00Z",
+              "scenario_id": "legends_siege_v7",
+              "scenario_version": 7,
+              "active_players": 4,
+              "buildings_placed": 22,
+              "max_zoom": 132000,
+              "present_interval": 1,
+              "map_name": "arthur_chapter1.slm",
+              "integrity": "verified",
+              "score": 4200,
+              "grade": "A",
+              "bottleneck": "cpu",
+              "vsync_capped": 1,
+              "gpu_vram_mb": 3072,
+              "asi_arch": "AVX2",
+              "gameplay_sec": 35.5,
+              "sample_frames": 2100,
+              "fps_avg": 60.0,
+              "uncapped_est_fps": 120.5,
+              "uncapped_cpu_fps": 120.5,
+              "uncapped_gpu_fps": 180.0,
+              "gpu_avg_ms": 5.55,
+              "gpu_p50_ms": 5.4,
+              "gpu_p95_ms": 6.1,
+              "gpu_p99_ms": 6.3,
+              "gpu_max_ms": 9.8,
+              "renderer_backend": "DXVK",
+              "timeline": [{"t":0.5,"fps":60.0,"ms":16.6,"p99":18.0,"w":8.1,"g":5.5,"u":1200}]
+            }
+            """;
+            var jsonPath = Path.Combine(pendDir, $"bench_{runId}.json");
+            var rawBytes = Encoding.UTF8.GetBytes(rawJson);
+            File.WriteAllBytes(jsonPath, rawBytes);
+            var benchUtc = File.GetLastWriteTimeUtc(jsonPath);
+
+            var latestSummaryPath = Path.Combine(tmpDir, PerfTelemetryService.BenchmarksDirName, "latest_summary.txt");
+            var matchedSummary = $"=== Stronghold Legends Benchmark Report ===\nRun ID       : {runId}\nmaxLock=0.175 (sh2perf.asi+0x13411b)\n";
+            File.WriteAllText(latestSummaryPath, matchedSummary);
+
+            Expect(PerfTelemetryService.TryExtractSummaryRunId(matchedSummary) == runId, "BENCH-01 extracts Run ID from summary");
+            Expect(PerfTelemetryService.TrySnapshotSummaryForJson(tmpDir, jsonPath), "BENCH-02 snapshots matching latest_summary.txt");
+
+            // Overwrite latest_summary.txt with a second run — staged summary for run 1 MUST still win!
+            File.WriteAllText(latestSummaryPath, "=== Report ===\nRun ID       : 20261230030500_other1\n");
+            var resolvedSum = PerfTelemetryService.FindMatchingSummaryPath(tmpDir, runId);
+            Expect(resolvedSum != null && resolvedSum.EndsWith($"{runId}.summary.txt", StringComparison.OrdinalIgnoreCase),
+                $"BENCH-03 prefers staged summary after latest overwrite, got '{resolvedSum}'");
+            Expect(PerfTelemetryService.FindMatchingSummaryPath(tmpDir, "20261230039999_miss00") == null,
+                "BENCH-04 rejects mismatched latest_summary.txt");
+
+            File.WriteAllText(Path.Combine(tmpDir, "sh2perf.ini"), "[graphics]\nss_mode=2\n[multiplayer]\nrelay_key=top-secret-xyz\n[shadercache]\nenabled=1\n");
+            File.WriteAllText(Path.Combine(tmpDir, "dxvk.conf"), "d3d9.presentInterval = 1\n");
+            var xmlPath = Path.Combine(tmpDir, "settings.xml");
+            File.WriteAllText(xmlPath, "<settings><display resW=\"1680\" resH=\"1050\"/></settings>");
+            File.WriteAllText(Path.Combine(tmpDir, "sh2perf.log"), "sh2perf init ok\n");
+            File.WriteAllText(Path.Combine(tmpDir, "StrongholdLegends_d3d9.log"), "info: DXVK v2.4\n");
+            File.WriteAllText(Path.Combine(tmpDir, "gpu_frames.csv"), "frame,gpu_ms\n1,5.4\n");
+            var staleCsv = Path.Combine(tmpDir, "frametimes.csv");
+            File.WriteAllText(staleCsv, "frame,ms\n1,16.6\n");
+            File.SetLastWriteTimeUtc(staleCsv, benchUtc.AddDays(-2));
+
+            // Head+tail truncation check
+            var bigLog = Path.Combine(tmpDir, "big.log");
+            File.WriteAllText(bigLog, "HEAD_START_" + new string('x', 500) + "_TAIL_END");
+            var ht = Encoding.UTF8.GetString(PerfTelemetryService.ReadHeadTailBytesAsync(bigLog, 200, 40).GetAwaiter().GetResult());
+            Expect(ht.StartsWith("HEAD_START_", StringComparison.Ordinal) && ht.EndsWith("_TAIL_END", StringComparison.Ordinal) &&
+                   ht.Contains("TRUNCATED MIDDLE", StringComparison.Ordinal),
+                "BENCH-05 ReadHeadTailBytesAsync preserves head, marker, and tail");
+
+            using var doc = System.Text.Json.JsonDocument.Parse(rawBytes);
+            var hw = new HardwareProfile
+            {
+                CpuName = "Test CPU",
+                PhysicalCores = 4,
+                LogicalCores = 4,
+                TotalRamBytes = 16L * 1024 * 1024 * 1024,
+                OsDescription = "Windows 10"
+            };
+            var rec = new GraphicsRecommendation(GraphicsPresetId.High, GraphicsPresetService.BuildPreset(GraphicsPresetId.High), 60, 60, "test", "test");
+            var diag = new SessionDiagnosticReport { RendererBackend = "DXVK", DxvkVersion = "v2.4", WindowsDpiScalePct = 100 };
+
+            var (metaJson, bundleFiles) = PerfTelemetryService.BuildBenchmarkBundleAsync(
+                tmpDir, PerfTelemetryService.BuildBenchmarkCaptureSessionId(runId), runId, rawBytes, doc.RootElement,
+                resolvedSum, benchUtc, hw, CpuTier.Avx2,
+                GraphicsPresetId.Custom, GraphicsPresetId.Custom, rec, true, true,
+                "", 60, "borderless", null, diag, [], "1.0.35", "shayan4774", "dev1234",
+                3072, 5966, xmlPathOverride: xmlPath).GetAwaiter().GetResult();
+
+            var names = bundleFiles.Select(f => f.FileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var expected in new[]
+            {
+                $"bench_{runId}.json", $"summary_{runId}.txt", "sh2perf_ini.txt", "dxvk.conf",
+                "graphics_settings_xml.txt", "sh2perf.log", "StrongholdLegends_d3d9.log",
+                "gpu_frames.csv", "perf_diagnostics.json"
+            })
+            {
+                Expect(names.Contains(expected), $"BENCH-06 bundle missing '{expected}'");
+            }
+            Expect(!names.Contains("frametimes.csv"), "BENCH-07 bundle must skip stale 2-day-old frametimes.csv");
+
+            var iniFile = bundleFiles.First(f => f.FileName == "sh2perf_ini.txt");
+            var iniTxt = Encoding.UTF8.GetString(iniFile.Bytes);
+            Expect(!iniTxt.Contains("top-secret-xyz", StringComparison.Ordinal) && iniTxt.Contains("[shadercache]", StringComparison.Ordinal),
+                "BENCH-08 sh2perf_ini.txt keeps all sections and scrubs secrets");
+
+            using var metaDoc = System.Text.Json.JsonDocument.Parse(metaJson);
+            var mr = metaDoc.RootElement;
+            Expect(mr.GetProperty("sessionId").GetString() == $"bench_{runId}", "BENCH-09 meta sessionId matches");
+            Expect(mr.GetProperty("bisectMode").GetString() == "benchmark", "BENCH-10 meta bisectMode is benchmark");
+            var tags = mr.GetProperty("anomalies").EnumerateArray().Select(e => e.GetString()).ToList();
+            Expect(tags.Contains("BENCHMARK_BUNDLE") && tags.Contains("VSYNC_CAPPED") && tags.Contains("SUMMARY_MATCHED") && tags.Contains("BOTTLENECK_CPU"),
+                "BENCH-11 meta anomalies include expected tags");
+
+            Console.WriteLine("[BENCH] Full benchmark bundle staging, scrubbing, truncation & meta checks OK");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
+    }
+
+    private static void TestLauncherHashFilteringAndCache()
+    {
+        var tmpDir = Path.Combine(Path.GetTempPath(), "shl_hashcache_" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            Directory.CreateDirectory(tmpDir);
+            Directory.CreateDirectory(Path.Combine(tmpDir, "uicache"));
+            Directory.CreateDirectory(Path.Combine(tmpDir, "benchmarks"));
+            Directory.CreateDirectory(Path.Combine(tmpDir, "sub_ok"));
+            Directory.CreateDirectory(Path.Combine(tmpDir, "other_game"));
+
+            File.WriteAllText(Path.Combine(tmpDir, "StrongholdLegendsLauncher.dll"), "app-v1");
+            File.WriteAllText(Path.Combine(tmpDir, "System.Runtime.dll"), "runtime-bytes");
+            File.WriteAllText(Path.Combine(tmpDir, "settings.json"), "{}");
+            File.WriteAllText(Path.Combine(tmpDir, "unins000.exe"), "unins");
+            File.WriteAllText(Path.Combine(tmpDir, "huge.zip"), "zip");
+            File.WriteAllText(Path.Combine(tmpDir, "uicache", "big.dll"), "should-skip");
+            File.WriteAllText(Path.Combine(tmpDir, "benchmarks", "extra.json"), "{}");
+            File.WriteAllText(Path.Combine(tmpDir, "sub_ok", "helper.dll"), "ok");
+            File.WriteAllText(Path.Combine(tmpDir, "other_game", "StrongholdLegends.exe"), "exe");
+            File.WriteAllText(Path.Combine(tmpDir, "other_game", "game.dll"), "should-skip");
+
+            var cachePath = Path.Combine(tmpDir, "cache", "launcher_hash_cache.json");
+            var (h1, s1) = LauncherUpdater.ComputeLauncherFileHashesAsync(tmpDir, cachePathOverride: cachePath).GetAwaiter().GetResult();
+            Expect(h1.ContainsKey("StrongholdLegendsLauncher.dll") && h1.ContainsKey("System.Runtime.dll") && h1.ContainsKey(Path.Combine("sub_ok", "helper.dll")),
+                "HASH-01 includes valid launcher files");
+            Expect(!h1.ContainsKey("settings.json") && !h1.ContainsKey("unins000.exe") && !h1.ContainsKey("huge.zip"),
+                "HASH-02 skips excluded root files and non-launcher extensions");
+            Expect(!h1.Keys.Any(k => k.StartsWith("uicache", StringComparison.OrdinalIgnoreCase) ||
+                                     k.StartsWith("benchmarks", StringComparison.OrdinalIgnoreCase) ||
+                                     k.StartsWith("other_game", StringComparison.OrdinalIgnoreCase)),
+                "HASH-03 skips game/data/nested-game directories");
+            Expect(s1.CacheHits == 0 && s1.HashedFiles == 3, $"HASH-04 cold run hashed 3 files, got hits={s1.CacheHits} hashed={s1.HashedFiles}");
+
+            // Warm run: runtime DLL + sub_ok/helper.dll come from cache, app DLL always re-hashes
+            var (h2, s2) = LauncherUpdater.ComputeLauncherFileHashesAsync(tmpDir, cachePathOverride: cachePath).GetAwaiter().GetResult();
+            Expect(s2.CacheHits == 2 && s2.HashedFiles == 1, $"HASH-05 warm run hits=2 hashed=1, got hits={s2.CacheHits} hashed={s2.HashedFiles}");
+            Expect(h2["System.Runtime.dll"] == h1["System.Runtime.dll"], "HASH-06 cached SHA-256 matches original");
+
+            // Modifying launcher root to look like a game directory skips subdirectories & known game DLLs
+            File.WriteAllText(Path.Combine(tmpDir, "StrongholdLegends.exe"), "exe");
+            File.WriteAllText(Path.Combine(tmpDir, "d3d9.dll"), "dxvk");
+            var gameRootCandidates = LauncherUpdater.EnumerateLauncherCandidateFiles(tmpDir).Select(c => c.RelativePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            Expect(gameRootCandidates.Contains("StrongholdLegendsLauncher.dll") && gameRootCandidates.Contains("System.Runtime.dll"),
+                "HASH-07 keeps launcher files even when placed in game root");
+            Expect(!gameRootCandidates.Contains("StrongholdLegends.exe") && !gameRootCandidates.Contains("d3d9.dll") &&
+                   !gameRootCandidates.Contains(Path.Combine("sub_ok", "helper.dll")),
+                "HASH-08 skips game binaries and subdirectories when placed in game root");
+
+            Console.WriteLine("[HASH] Launcher update filtering, parallel hashing & cache checks OK");
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
+    }
+
+    private static void TestDefenderExclusionSafety()
+    {
+        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        var downloads = Path.Combine(userProfile, "Downloads");
+
+        Expect(!DefenderExclusionService.IsSafeDedicatedExclusionDir(@"C:\"), "DEF-01 rejects drive root");
+        Expect(!DefenderExclusionService.IsSafeDedicatedExclusionDir(userProfile), "DEF-02 rejects user profile");
+        Expect(!DefenderExclusionService.IsSafeDedicatedExclusionDir(downloads), "DEF-03 rejects Downloads");
+        Expect(!DefenderExclusionService.IsSafeDedicatedExclusionDir(desktop), "DEF-04 rejects Desktop");
+        Expect(!DefenderExclusionService.IsSafeDedicatedExclusionDir(localAppData), "DEF-05 rejects LocalAppData");
+        Expect(!DefenderExclusionService.IsSafeDedicatedExclusionDir(Path.Combine(localAppData, "Programs")), "DEF-06 rejects Programs root");
+        Expect(!DefenderExclusionService.IsSafeDedicatedExclusionDir(Path.GetTempPath()), "DEF-07 rejects Temp root");
+        Expect(!DefenderExclusionService.IsSafeDedicatedExclusionDir(@"C:\Users"), "DEF-08 rejects ancestor of user profile");
+
+        Expect(DefenderExclusionService.IsSafeDedicatedExclusionDir(Path.Combine(localAppData, "Programs", "StrongholdLegendsLauncher")),
+            "DEF-09 allows default dedicated launcher install dir");
+        Expect(DefenderExclusionService.IsSafeDedicatedExclusionDir(@"D:\Games\StrongholdLegendsLauncher"),
+            "DEF-10 allows dedicated custom launcher dir");
+
+        Console.WriteLine("[DEF] DefenderExclusionService safety guard checks OK");
+    }
+
+    private sealed class StubHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> handler) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(handler(request));
+    }
+
+    private static void TestManualDiagnosticsBundleAndAck()
+    {
+        var tmpDir = Path.Combine(Path.GetTempPath(), "shl_manual_diag_" + Guid.NewGuid().ToString("N")[..8]);
+        string? createdZip = null;
+        try
+        {
+            var benchRoot = Path.Combine(tmpDir, "benchmarks");
+            var pendDir = Path.Combine(benchRoot, "pending");
+            var upDir = Path.Combine(benchRoot, "uploaded");
+            var logsDir = Path.Combine(tmpDir, "launcher_logs");
+            var desyncPend = DesyncUploadService.GetPendingDir(tmpDir);
+            Directory.CreateDirectory(pendDir);
+            Directory.CreateDirectory(upDir);
+            Directory.CreateDirectory(logsDir);
+            Directory.CreateDirectory(desyncPend);
+
+            File.WriteAllText(Path.Combine(pendDir, "bench_1.json"), "{\"run_id\":\"r1\",\"scenario_id\":\"legends_10p_mega_v2\",\"score\":420}");
+            File.WriteAllText(Path.Combine(pendDir, "bench_1.summary.txt"), "Run ID : r1\nsummary-1");
+            File.WriteAllText(Path.Combine(pendDir, "bench_bad.json.invalid"), "{}");
+            File.WriteAllText(Path.Combine(pendDir, ".perf_sent_r1"), "2026-12-30");
+            File.WriteAllText(Path.Combine(benchRoot, "latest.json"), "{\"run_id\":\"r2\",\"scenario_id\":\"legends_siege_v7\",\"score\":3050}");
+            File.WriteAllText(Path.Combine(benchRoot, "latest_summary.txt"), "Run ID : r2\nsummary-2");
+            File.WriteAllText(Path.Combine(upDir, "bench_2.json"), "{\"run_id\":\"r2\",\"scenario_id\":\"legends_siege_v7\",\"score\":3050}");
+            File.WriteAllText(Path.Combine(desyncPend, "desync_1.json"), "{\"correlationId\":\"d1\"}");
+            File.WriteAllText(Path.Combine(tmpDir, "sh2perf.ini"), "[graphics]\nss_mode=2\n[multiplayer]\nrelay_key=supersecret99\n");
+            File.WriteAllText(Path.Combine(tmpDir, "dxvk.conf"), "d3d9.presentInterval = 1\n");
+            File.WriteAllText(Path.Combine(tmpDir, "sh2perf.log"), "sh2perf init\n");
+            File.WriteAllText(Path.Combine(tmpDir, "StrongholdLegends_d3d9.log"), "info: DXVK\n");
+            File.WriteAllText(Path.Combine(tmpDir, "gpu_frames.csv"), "f,ms\n1,5\n");
+            File.WriteAllText(Path.Combine(tmpDir, "frametimes.csv"), "f,ms\n1,16\n");
+            File.WriteAllText(Path.Combine(tmpDir, "profile_report.txt"), "profile ok\n");
+            File.WriteAllText(Path.Combine(logsDir, "errors.log"), "tok={\"token\":\"secret-tok-123\"}\n");
+            var dlLog = Path.Combine(logsDir, "download.log");
+            File.WriteAllText(dlLog, "dl ok\n");
+            var xmlPath = Path.Combine(tmpDir, "settings.xml");
+            File.WriteAllText(xmlPath, "<settings/>");
+
+            var bundle = ManualDiagnosticsService.BuildBundleAsync(
+                tmpDir, null, new LauncherSettings { InstalledGameVersion = "1.0.35" },
+                CpuTier.Avx2, GraphicsPresetId.High, null, "1.0.35", "shayan4774", "dev1234",
+                "https://updater.alcatrack.ir", xmlPathOverride: xmlPath,
+                launcherLogsDirOverride: logsDir, downloadLogPathOverride: dlLog,
+                includeSystemEventLogs: false).GetAwaiter().GetResult();
+
+            var allowedExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".json", ".jpg", ".jpeg", ".txt", ".log", ".conf", ".csv" };
+            Expect(bundle.Files.Count <= 24, $"MDIAG-01 file count <= 24, got {bundle.Files.Count}");
+            Expect(bundle.RawBytes <= 11_000_000, $"MDIAG-02 total raw bytes <= 11MB, got {bundle.RawBytes}");
+            Expect(bundle.Files.All(f => f.Bytes.Length <= 1_850_000 && allowedExts.Contains(Path.GetExtension(f.FileName))),
+                "MDIAG-03 all files respect server size cap and allowed extensions");
+            Expect(bundle.PendingBenchmarkCount == 1 && bundle.BenchmarkCount == 2 && bundle.SummaryCount == 2 && bundle.DesyncCount == 1,
+                $"MDIAG-04 counts expected (p=1,b=2,s=2,d=1), got p={bundle.PendingBenchmarkCount} b={bundle.BenchmarkCount} s={bundle.SummaryCount} d={bundle.DesyncCount}");
+
+            var names = bundle.Files.Select(f => f.FileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var exp in new[]
+            {
+                "benchmarks_pending.json", "benchmarks_archive_1.json", "benchmarks_summaries.txt",
+                "sh2perf_ini.txt", "dxvk.conf", "graphics_settings_xml.txt", "launcher_logs.txt",
+                "sh2perf.log", "StrongholdLegends_d3d9.log", "gpu_frames.csv", "frametimes.csv",
+                "profile_report.txt", "desync_reports.json", "full_diagnostics.json"
+            })
+            {
+                Expect(names.Contains(exp), $"MDIAG-05 missing expected file '{exp}'");
+            }
+
+            var iniTxt = Encoding.UTF8.GetString(bundle.Files.First(f => f.FileName == "sh2perf_ini.txt").Bytes);
+            Expect(!iniTxt.Contains("supersecret99", StringComparison.Ordinal), "MDIAG-06 scrubs sh2perf.ini secret");
+            var logTxt = Encoding.UTF8.GetString(bundle.Files.First(f => f.FileName == "launcher_logs.txt").Bytes);
+            Expect(!logTxt.Contains("secret-tok-123", StringComparison.Ordinal), "MDIAG-07 scrubs launcher log token");
+            var diagTxt = Encoding.UTF8.GetString(bundle.Files.First(f => f.FileName == "full_diagnostics.json").Bytes);
+            Expect(diagTxt.Contains(".perf_sent_r1", StringComparison.Ordinal) && diagTxt.Contains("bench_bad.json.invalid", StringComparison.Ordinal),
+                "MDIAG-08 full_diagnostics.json exposes markers and invalid benchmark files");
+
+            var (zipPath, zipBytes) = ManualDiagnosticsService.SaveLocalCompressedZip(bundle, "shayan4774");
+            createdZip = zipPath;
+            Expect(!string.IsNullOrEmpty(zipPath) && File.Exists(zipPath) && zipBytes > 0, "MDIAG-09 creates local compressed ZIP");
+            using (var zr = System.IO.Compression.ZipFile.OpenRead(zipPath!))
+            {
+                Expect(zr.Entries.Count == bundle.Files.Count + 1, "MDIAG-10 ZIP holds meta.json + every bundle file");
+            }
+
+            // Honest receipt verification tests on ApiClient.SendDiagCaptureDetailedAsync
+            var settings = new LauncherSettings { ServerBaseUrl = "https://example.test" };
+            using var api = new ApiClient(settings, null);
+            var dummyFiles = new List<(string, string, byte[])> { ("a.txt", "text/plain", Encoding.UTF8.GetBytes("hi")), ("b.txt", "text/plain", Encoding.UTF8.GetBytes("yo")) };
+
+            void SwapHttp(Func<HttpRequestMessage, HttpResponseMessage> fn)
+            {
+                var prop = typeof(ApiClient).GetProperty("Http")!;
+                prop.SetValue(api, new HttpClient(new StubHttpHandler(fn)));
+            }
+
+            SwapHttp(_ => new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"ok\":true,\"id\":77,\"files\":2}", Encoding.UTF8, "application/json")
+            });
+            var okRes = api.SendDiagCaptureDetailedAsync("{}", dummyFiles).GetAwaiter().GetResult();
+            Expect(okRes.Ok && okRes.CaptureId == 77 && okRes.SavedFiles == 2 && okRes.ExpectedFiles == 2,
+                "MDIAG-11 confirms real 200 ok+id+files receipt");
+
+            SwapHttp(_ => new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"ok\":true,\"id\":78,\"files\":0}", Encoding.UTF8, "application/json")
+            });
+            var zeroRes = api.SendDiagCaptureDetailedAsync("{}", dummyFiles).GetAwaiter().GetResult();
+            Expect(!zeroRes.Ok && zeroRes.SavedFiles == 0, "MDIAG-12 rejects HTTP 200 when 0 files were saved");
+
+            SwapHttp(_ => new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("<html>bad gateway</html>", Encoding.UTF8, "text/html")
+            });
+            var htmlRes = api.SendDiagCaptureDetailedAsync("{}", dummyFiles).GetAwaiter().GetResult();
+            Expect(!htmlRes.Ok, "MDIAG-13 rejects non-JSON HTTP 200 body");
+
+            SwapHttp(_ => new HttpResponseMessage(System.Net.HttpStatusCode.InternalServerError)
+            {
+                Content = new StringContent("{\"message\":\"disk full\"}", Encoding.UTF8, "application/json")
+            });
+            var errRes = api.SendDiagCaptureDetailedAsync("{}", dummyFiles).GetAwaiter().GetResult();
+            Expect(!errRes.Ok && errRes.StatusCode == 500 && (errRes.ErrorMessage?.Contains("disk full", StringComparison.Ordinal) == true),
+                "MDIAG-14 reports exact HTTP 500 message");
+
+            Console.WriteLine("[MDIAG] Manual full diagnostics bundle, ZIP archive & honest server ACK checks OK");
+        }
+        finally
+        {
+            try { if (createdZip != null && File.Exists(createdZip)) File.Delete(createdZip); } catch { }
+            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
+    }
+
     private static int Main()
     {
         TestLnch01UpdateSecurityChecks();
@@ -1242,6 +1625,10 @@ internal static class Program
         TestDxvkForceSrsMigration();
         TestDiagPerfFlags();
         TestDesyncUploadService();
+        TestBenchmarkBundleUpload();
+        TestLauncherHashFilteringAndCache();
+        TestDefenderExclusionSafety();
+        TestManualDiagnosticsBundleAndAck();
 
         if (_failed == 0)
         {

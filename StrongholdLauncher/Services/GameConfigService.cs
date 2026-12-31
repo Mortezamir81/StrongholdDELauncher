@@ -230,6 +230,9 @@ public sealed class GameConfigService
         static string EnsureKey(string text, string sec, string key, string defaultVal)
             => GetIniValue(text, sec, key) == null ? SetIniValue(text, sec, key, defaultVal) : text;
 
+        static string ForceKey(string text, string sec, string key, string val)
+            => string.Equals(GetIniValue(text, sec, key), val, StringComparison.Ordinal) ? text : SetIniValue(text, sec, key, val);
+
         updated = EnsureKey(updated, "modelcache", "enabled", "0");
         updated = EnsureKey(updated, "lazytextures", "enabled", "0");
         updated = EnsureKey(updated, "diagnostics", "resources", "0");
@@ -244,6 +247,11 @@ public sealed class GameConfigService
         updated = EnsureKey(updated, "uitext", "vcenterfix", "1");
         updated = EnsureKey(updated, "engine", "decouple", "1");
         updated = EnsureKey(updated, "engine", "fastpost", "1");
+        // Multiplayer lockstep determinism: enforce identical simulation flags on every client.
+        updated = ForceKey(updated, "engine", "simfast", "1");
+        updated = ForceKey(updated, "engine", "sim_parallel", "1");
+        updated = ForceKey(updated, "engine", "sim_reimpl", "1");
+        updated = ForceKey(updated, "engine", "sim_reimpl_e_mask", "127");
         updated = EnsureKey(updated, "textureswap", "enabled", "1");
         updated = EnsureKey(updated, "hotreload", "enabled", "1");
         updated = EnsureKey(updated, "shortcuts", "enabled", "1");

@@ -380,6 +380,58 @@ public sealed partial class MainViewModel : ObservableObject
     private string _settingRelayRoom = "";
     private string _settingRelayKey = "";
     private string _settingsSavedToast = "";
+    private bool _isSendingDiagnostics;
+    private bool _isDiagModalOpen;
+    private string _diagModalTitle = "";
+    private string _diagModalStatusText = "";
+    private string _diagModalDetailText = "";
+    private string _diagModalOutcome = "idle";
+    private string _diagModalReceiptText = "";
+    private string _diagModalSizeText = "";
+    private string _diagModalZipPath = "";
+    public bool IsSendingDiagnostics
+    {
+        get => _isSendingDiagnostics;
+        set
+        {
+            if (SetProperty(ref _isSendingDiagnostics, value))
+            {
+                OnPropertyChanged(nameof(DiagSidebarSubtitle));
+                OnPropertyChanged(nameof(IsDiagModalSending));
+                OnPropertyChanged(nameof(CanCloseDiagModal));
+                SendDiagnosticsCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+    public bool IsDiagModalOpen { get => _isDiagModalOpen; set => SetProperty(ref _isDiagModalOpen, value); }
+    public string DiagModalTitle { get => _diagModalTitle; set => SetProperty(ref _diagModalTitle, value); }
+    public string DiagModalStatusText { get => _diagModalStatusText; set => SetProperty(ref _diagModalStatusText, value); }
+    public string DiagModalDetailText { get => _diagModalDetailText; set => SetProperty(ref _diagModalDetailText, value); }
+    public string DiagModalOutcome
+    {
+        get => _diagModalOutcome;
+        set
+        {
+            if (SetProperty(ref _diagModalOutcome, value))
+            {
+                OnPropertyChanged(nameof(IsDiagModalSending));
+                OnPropertyChanged(nameof(CanRetryDiagModal));
+                OnPropertyChanged(nameof(CanCloseDiagModal));
+            }
+        }
+    }
+    public string DiagModalReceiptText { get => _diagModalReceiptText; set => SetProperty(ref _diagModalReceiptText, value); }
+    public string DiagModalSizeText { get => _diagModalSizeText; set => SetProperty(ref _diagModalSizeText, value); }
+    public string DiagModalZipPath
+    {
+        get => _diagModalZipPath;
+        set { if (SetProperty(ref _diagModalZipPath, value)) OnPropertyChanged(nameof(HasDiagModalZipPath)); }
+    }
+    public bool HasDiagModalZipPath => !string.IsNullOrWhiteSpace(_diagModalZipPath);
+    public bool IsDiagModalSending => _isSendingDiagnostics || _diagModalOutcome == "sending";
+    public bool CanRetryDiagModal => !_isSendingDiagnostics && _diagModalOutcome is "failed" or "partial";
+    public bool CanCloseDiagModal => !_isSendingDiagnostics;
+    public string DiagSidebarSubtitle => _isSendingDiagnostics ? "در حال فشرده‌سازی و ارسال..." : "بنچمارک، لاگ و تنظیمات";
     public string[] Difficulties { get; } = ["Easy", "Normal", "Hard", "Brutal", "Nightmare"];
     public string[] MpModes { get; } = ["direct", "steam_boost", "off"];
     public string[] RelayProtos { get; } = ["auto", "udp", "tcp"];
@@ -391,6 +443,8 @@ public sealed partial class MainViewModel : ObservableObject
     public AsyncRelayCommand VerifyRepairCommand { get; }
     public AsyncRelayCommand RebuildCachesCommand { get; }
     public AsyncRelayCommand SendDiagnosticsCommand { get; }
+    public RelayCommand CloseDiagModalCommand { get; }
+    public RelayCommand OpenDiagZipFolderCommand { get; }
     public AsyncRelayCommand ApplyLauncherUpdateCommand { get; }
     public RelayCommand DismissLauncherBannerCommand { get; }
     public RelayCommand ShowLauncherReleaseNotesCommand { get; }
@@ -565,10 +619,19 @@ public sealed partial class MainViewModel : ObservableObject
         LoadGameConfigIntoUi();
         RefreshLocalGameState();
 
-        // Proactively exclude the already-installed game folder from Windows Defender at startup,
-        // so real-time protection never touches game files even without a new install/update.
+        // Proactively exclude the dedicated launcher folder and already-installed game folder
+        // from Windows Defender at startup so real-time scanning doesn't stall updates or gameplay.
+        var startupExclusions = new List<string>(2);
+        var launcherDir = AppContext.BaseDirectory;
+        if (DefenderExclusionService.IsSafeDedicatedExclusionDir(launcherDir))
+            startupExclusions.Add(launcherDir);
+        else
+            TelemetryService.Instance.LogLocalOnly("info", "launcher", "defender_exclusion_skipped",
+                $"Skipped Defender exclusion for non-dedicated launcher dir '{launcherDir}'");
         if (Directory.Exists(Settings.GameInstallDir))
-            _ = DefenderExclusionService.TryAddExclusionsAsync(Settings.GameInstallDir);
+            startupExclusions.Add(Settings.GameInstallDir);
+        if (startupExclusions.Count > 0)
+            _ = DefenderExclusionService.TryAddExclusionsAsync(startupExclusions.ToArray());
 
         // Wire commands
         PrimaryActionCommand = new AsyncRelayCommand(OnPrimaryActionAsync);
@@ -576,7 +639,9 @@ public sealed partial class MainViewModel : ObservableObject
         PauseDownloadCommand = new RelayCommand(PauseDownload, () => _isBusy);
         VerifyRepairCommand = new AsyncRelayCommand(VerifyAndRepairAsync, () => !_isBusy);
         RebuildCachesCommand = new AsyncRelayCommand(RebuildCachesAsync, () => !_isBusy && _isGameInstalled);
-        SendDiagnosticsCommand = new AsyncRelayCommand(SendDiagnosticsAsync);
+        SendDiagnosticsCommand = new AsyncRelayCommand(SendDiagnosticsAsync, () => !_isSendingDiagnostics);
+        CloseDiagModalCommand = new RelayCommand(() => { if (!_isSendingDiagnostics) IsDiagModalOpen = false; }, () => !_isSendingDiagnostics);
+        OpenDiagZipFolderCommand = new RelayCommand(OpenDiagZipFolder);
         ApplyLauncherUpdateCommand = new AsyncRelayCommand(ApplyLauncherUpdateAsync, () => !_isApplyingLauncherUpdate);
         DismissLauncherBannerCommand = new RelayCommand(() => { _launcherBannerDismissed = true; OnPropertyChanged(nameof(ShowOptionalLauncherBanner)); }, () => !_isApplyingLauncherUpdate);
         ShowLauncherReleaseNotesCommand = new RelayCommand(OpenLauncherReleaseNotes);
@@ -1652,7 +1717,7 @@ public sealed partial class MainViewModel : ObservableObject
                     Settings.SelectedGraphicsPreset, startupPreset, _hwRecommendation,
                     Settings.GraphicsUserModified, Settings.GraphicsAutoAppliedOnce,
                     Settings.SelectedMonitorDevice, Settings.SelectedRefreshRate,
-                    Settings.InstalledGameVersion);
+                    Settings.InstalledGameVersion, _session?.Username);
             }
         }
         catch (Exception ex)
@@ -1886,17 +1951,27 @@ public sealed partial class MainViewModel : ObservableObject
             Process? proc = null;
             try
             {
-                proc = Process.Start(new ProcessStartInfo
+                var psi = new ProcessStartInfo
                 {
                     FileName = exePath,
                     WorkingDirectory = Settings.GameInstallDir,
                     UseShellExecute = false
-                });
+                };
+                psi.Environment["SHL_LAUNCHED_BY_LAUNCHER"] = "1";
+                proc = Process.Start(psi);
             }
             catch (System.ComponentModel.Win32Exception wex) when (wex.NativeErrorCode == 740)
             {
                 TelemetryService.Instance.LogLocalOnly("info", "game", "launch_elevate_fallback",
                     "Falling back to UseShellExecute=true due to ERROR_ELEVATION_REQUIRED");
+                try
+                {
+                    var remasterDir = Path.Combine(Settings.GameInstallDir, "_remaster");
+                    Directory.CreateDirectory(remasterDir);
+                    var tokenPath = Path.Combine(remasterDir, ".launcher_launch");
+                    File.WriteAllText(tokenPath, DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString());
+                }
+                catch { }
                 proc = Process.Start(new ProcessStartInfo
                 {
                     FileName = exePath,
@@ -1929,7 +2004,7 @@ public sealed partial class MainViewModel : ObservableObject
                         Settings.SelectedGraphicsPreset, effPreset, _hwRecommendation,
                         Settings.GraphicsUserModified, Settings.GraphicsAutoAppliedOnce,
                         Settings.SelectedMonitorDevice, Settings.SelectedRefreshRate,
-                        Settings.InstalledGameVersion, launchUtc);
+                        Settings.InstalledGameVersion, launchUtc, _session?.Username);
                 }
             }
             else
@@ -2756,38 +2831,106 @@ public sealed partial class MainViewModel : ObservableObject
             _ = InitializeOnlineAsync();
     }
 
-    private async Task SendDiagnosticsAsync()
+    private void OpenDiagZipFolder()
     {
         try
         {
-            SettingsSavedToast = "در حال جمع‌آوری و ارسال گزارش عیب‌یابی...";
-            var reportId = await Task.Run(() =>
+            if (!string.IsNullOrWhiteSpace(DiagModalZipPath) && File.Exists(DiagModalZipPath))
             {
-                var rep = GameDiagnosticsService.AnalyzeGameDir(Settings.GameInstallDir);
-                var bundle = GameDiagnosticsService.BuildFullBundle(
-                    Settings.GameInstallDir, Hardware, Settings.InstalledGameVersion, LauncherUpdater.CurrentVersion,
-                    reason: "manual_user_report", report: rep);
-                return TelemetryService.Instance.ReportEvent(
-                    source: "game",
-                    severity: rep.Anomalies.Count > 0 ? "warning" : "info",
-                    category: "user_diagnostics",
-                    errorType: rep.Anomalies.Count > 0 ? $"MANUAL_{rep.Anomalies[0]}" : "MANUAL_REPORT",
-                    message: (rep.Anomalies.Count > 0
-                        ? $"Manual diagnostic report (anomalies: {rep.AnomalySignature})."
-                        : "Manual diagnostic report submitted from launcher Settings.") + $" [renderer={rep.RendererBackend}]",
-                    logBundle: bundle,
-                    bypassDedup: true);
-            });
-            TelemetryService.Instance.TriggerFlush(delayNow: false);
-            var shortId = string.IsNullOrEmpty(reportId) ? "" : $" ({reportId[..Math.Min(8, reportId.Length)]})";
-            SettingsSavedToast = string.IsNullOrEmpty(reportId)
-                ? "خطا در ثبت گزارش عیب‌یابی."
-                : $"گزارش عیب‌یابی ارسال شد{shortId}. ممنون!";
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{DiagModalZipPath}\"") { UseShellExecute = true });
+                return;
+            }
+            if (Directory.Exists(ManualDiagnosticsService.LocalExportsDir))
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{ManualDiagnosticsService.LocalExportsDir}\"") { UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    private async Task SendDiagnosticsAsync()
+    {
+        if (_isSendingDiagnostics) return;
+        IsSendingDiagnostics = true;
+        IsDiagModalOpen = true;
+        DiagModalOutcome = "sending";
+        DiagModalTitle = "در حال ارسال گزارش کامل عیب‌یابی";
+        DiagModalStatusText = "در حال آماده‌سازی فایل‌ها...";
+        DiagModalDetailText = "تمام بنچمارک‌ها، فایل‌های خلاصه، لاگ‌های بازی و لانچر، تنظیمات پاک‌سازی‌شده و رویدادهای سیستم جمع‌آوری و فشرده می‌شوند.";
+        DiagModalReceiptText = "";
+        DiagModalSizeText = "";
+        DiagModalZipPath = "";
+        SettingsSavedToast = "در حال جمع‌آوری و ارسال بسته کامل عیب‌یابی...";
+
+        try
+        {
+            var effPreset = Settings.SelectedGraphicsPreset == GraphicsPresetId.Auto
+                ? _hwRecommendation.Preset
+                : Settings.SelectedGraphicsPreset;
+            var effTier = _hwService.ResolveEffectiveTier(Settings.SelectedCpuTier, Hardware);
+            var statusProg = new Progress<string>(msg => DiagModalStatusText = msg);
+
+            var res = await ManualDiagnosticsService.CollectAndUploadAsync(
+                api: _api,
+                gameDir: Settings.GameInstallDir,
+                hw: Hardware,
+                settings: Settings,
+                cpuTier: effTier,
+                effectivePreset: effPreset,
+                recommendation: _hwRecommendation,
+                gameVersion: Settings.InstalledGameVersion,
+                username: _session?.Username,
+                deviceId: TelemetryService.Instance.DeviceId,
+                statusProgress: statusProg);
+
+            DiagModalZipPath = res.LocalZipPath ?? "";
+            DiagModalSizeText = res.CompressedZipBytes > 0
+                ? $"حجم خام: {ManualDiagnosticsService.FormatBytesCompact(res.RawBytes)}  •  فشرده (ZIP): {ManualDiagnosticsService.FormatBytesCompact(res.CompressedZipBytes)}"
+                : $"حجم خام: {ManualDiagnosticsService.FormatBytesCompact(res.RawBytes)}";
+
+            var countsText = $"بنچمارک: {res.BenchmarkCount} (در صف: {res.PendingBenchmarkCount})  •  خلاصه: {res.SummaryCount}  •  دیسینک: {res.DesyncCount}";
+
+            if (res.Outcome == ManualDiagOutcome.Success)
+            {
+                DiagModalOutcome = "success";
+                DiagModalTitle = "گزارش عیب‌یابی با موفقیت ارسال شد";
+                DiagModalStatusText = $"سرور دریافت بسته را تایید کرد (شناسه #{res.CaptureId}).";
+                DiagModalReceiptText = $"شناسه سرور: #{res.CaptureId}  •  {res.SavedFiles} از {res.ExpectedFiles} فایل ثبت شد";
+                DiagModalDetailText = countsText + "\nیک نسخه فشرده (ZIP) هم برای دسترسی شما روی سیستم ذخیره شده است.";
+                SettingsSavedToast = $"گزارش عیب‌یابی روی سرور ثبت شد (#{res.CaptureId} — {res.SavedFiles} فایل).";
+            }
+            else if (res.Outcome == ManualDiagOutcome.Partial)
+            {
+                DiagModalOutcome = "partial";
+                DiagModalTitle = "ارسال ناقص انجام شد";
+                DiagModalStatusText = res.ErrorMessage ?? $"فقط {res.SavedFiles} از {res.ExpectedFiles} فایل ثبت شد.";
+                DiagModalReceiptText = $"شناسه سرور: #{res.CaptureId}  •  {res.SavedFiles} از {res.ExpectedFiles} فایل ثبت شد";
+                DiagModalDetailText = countsText + "\nتمام فایل‌ها در نسخه ZIP محلی کامل هستند؛ می‌توانید دوباره تلاش کنید یا فایل ZIP را دستی ارسال کنید.";
+                SettingsSavedToast = $"ارسال ناقص: فقط {res.SavedFiles}/{res.ExpectedFiles} فایل ثبت شد (#{res.CaptureId}).";
+            }
+            else
+            {
+                DiagModalOutcome = "failed";
+                DiagModalTitle = "ارسال عیب‌یابی ناموفق بود!";
+                DiagModalStatusText = res.ErrorMessage ?? "ارتباط با سرور برقرار نشد و فایلی روی سرور ثبت نگردید.";
+                DiagModalReceiptText = $"وضعیت سرور: ثبت نشد (0 از {res.ExpectedFiles} فایل)";
+                DiagModalDetailText = countsText + (string.IsNullOrEmpty(res.LocalZipPath)
+                    ? "\nلطفاً اینترنت را بررسی کنید و دوباره تلاش کنید."
+                    : "\nنگران نباشید؛ نسخه کامل فشرده (ZIP) روی سیستم ذخیره شد. می‌توانید «تلاش مجدد» را بزنید یا فایل ZIP را دستی بفرستید.");
+                SettingsSavedToast = $"ارسال عیب‌یابی ناموفق بود: {DiagModalStatusText}";
+            }
         }
         catch (Exception ex)
         {
             TelemetryService.Instance.LogLocalOnly("warning", "launcher", "manual_diag_error", "Failed manual diagnostic upload", ex);
-            SettingsSavedToast = $"خطا در ارسال گزارش: {ex.Message}";
+            DiagModalOutcome = "failed";
+            DiagModalTitle = "ارسال عیب‌یابی ناموفق بود!";
+            DiagModalStatusText = $"خطای غیرمنتظره: {ex.Message}";
+            DiagModalReceiptText = "وضعیت سرور: ثبت نشد";
+            DiagModalDetailText = "هیچ تاییدیه‌ای از سرور دریافت نشد. لطفاً دوباره تلاش کنید.";
+            SettingsSavedToast = $"خطا در ارسال عیب‌یابی: {ex.Message}";
+        }
+        finally
+        {
+            IsSendingDiagnostics = false;
         }
     }
 

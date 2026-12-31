@@ -1,9 +1,12 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using StrongholdLauncher.Core.Security;
 
@@ -26,6 +29,59 @@ public sealed class LauncherUpdater
 {
     private const string ProjectName = "strongholdlauncher";
     private const string CoreItemName = "Launcher Core";
+    private const int HashCacheSchemaVersion = 1;
+    private const int MaxCandidateScanDepth = 3;
+    private const long MaxCandidateFileBytes = 64L * 1024 * 1024;
+    private static readonly HashSet<string> AllowedLauncherExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".dll", ".exe", ".json", ".config", ".xml"
+    };
+    private static readonly HashSet<string> ExcludedLauncherFiles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "settings.json", "unins000.exe", "launcher_hash_cache.json"
+    };
+    private static readonly HashSet<string> ExcludedSubdirectories = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "self_update", "logs", "data", "downloads", "benchmarks", "desync_reports",
+        "replays", "uicache", "uicache_nat", "modelcache", "shadercache", "meshes",
+        "terrain", "interface", "maps", "materials", "fx", "particles", "castles",
+        "crests", "extras", "help", "resources", "shaders", "explosions", "i18n",
+        "_remaster", "_remaster_cache", "_remaster_tools", "_backup_original",
+        "_hud_remaster_lab", "_upscayl_bridge", "node_modules", ".git"
+    };
+    private static readonly HashSet<string> KnownGameRootBinaries = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "StrongholdLegends.exe", "FFLauncher.exe", "d3d9.dll", "dragonfly.dll",
+        "dxrenderer.dll", "granny2.dll", "steam_api.dll", "binkw32.dll", "Mss32.dll",
+        "freetype6.dll", "GDPFile.dll", "IMorphFile.dll", "LauncherSteamLib.dll",
+        "LifeStudioHeadAPI.dll", "milessound.dll", "TextureMixer.dll", "TriangLib.dll",
+        "unicows.dll", "UVPupil.dll", "zlib1.dll", "stlport.5.2.dll", "stlport_vc7150.dll",
+        "icudt30.dll", "icudt54.dll", "icuin30.dll", "icuin54.dll", "icuuc30.dll", "icuuc54.dll",
+        "ffonlinelib.dll", "shfolder.dll"
+    };
+
+    internal sealed class LauncherHashCacheEntry
+    {
+        public long Size { get; set; }
+        public long MtimeTicks { get; set; }
+        public string Sha256 { get; set; } = string.Empty;
+    }
+
+    internal sealed class LauncherHashCacheFile
+    {
+        public int Version { get; set; } = HashCacheSchemaVersion;
+        public string AppDir { get; set; } = string.Empty;
+        public Dictionary<string, LauncherHashCacheEntry> Entries { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    internal sealed record LauncherHashStats(
+        int TotalFiles,
+        int CacheHits,
+        int HashedFiles,
+        long HashedBytes,
+        int SkippedFiles,
+        long ElapsedMs);
+
     private readonly ApiClient _api;
 
     public LauncherUpdater(ApiClient api) => _api = api;
@@ -185,19 +241,247 @@ public sealed class LauncherUpdater
         }
     }
 
-    public async Task<bool> DownloadAndApplyAsync(IProgress<LauncherUpdateProgress>? progress = null, CancellationToken ct = default)
+    internal static List<(string FullPath, string RelativePath, long Size, long MtimeTicks)> EnumerateLauncherCandidateFiles(string appDir)
     {
+        var results = new List<(string FullPath, string RelativePath, long Size, long MtimeTicks)>(260);
+        if (string.IsNullOrWhiteSpace(appDir) || !Directory.Exists(appDir))
+            return results;
+
+        var normRoot = Path.GetFullPath(appDir).TrimEnd('\\', '/');
+        bool appDirIsGameDir = File.Exists(Path.Combine(normRoot, "StrongholdLegends.exe"));
+
+        void Walk(string dir, int depth)
+        {
+            IEnumerable<string> files;
+            try { files = Directory.EnumerateFiles(dir); }
+            catch { return; }
+
+            foreach (var file in files)
+            {
+                try
+                {
+                    var name = Path.GetFileName(file);
+                    if (ExcludedLauncherFiles.Contains(name)) continue;
+                    if (appDirIsGameDir && KnownGameRootBinaries.Contains(name)) continue;
+
+                    var ext = Path.GetExtension(name);
+                    if (!AllowedLauncherExtensions.Contains(ext)) continue;
+
+                    var fi = new FileInfo(file);
+                    if (!fi.Exists || fi.Length < 0 || fi.Length > MaxCandidateFileBytes) continue;
+
+                    var rel = Path.GetRelativePath(normRoot, file);
+                    results.Add((file, rel, fi.Length, fi.LastWriteTimeUtc.Ticks));
+                }
+                catch { }
+            }
+
+            // Never recurse into game folders if the launcher was dropped directly inside a game directory.
+            if (appDirIsGameDir || depth >= MaxCandidateScanDepth)
+                return;
+
+            IEnumerable<string> subDirs;
+            try { subDirs = Directory.EnumerateDirectories(dir); }
+            catch { return; }
+
+            foreach (var sub in subDirs)
+            {
+                try
+                {
+                    var subName = Path.GetFileName(sub);
+                    if (ExcludedSubdirectories.Contains(subName)) continue;
+                    if (File.Exists(Path.Combine(sub, "StrongholdLegends.exe")) ||
+                        File.Exists(Path.Combine(sub, "unins000.dat")))
+                        continue;
+                    Walk(sub, depth + 1);
+                }
+                catch { }
+            }
+        }
+
+        Walk(normRoot, 0);
+        return results;
+    }
+
+    internal static bool ShouldAlwaysRehash(string relativePath)
+    {
+        var name = Path.GetFileName(relativePath);
+        return name.StartsWith("StrongholdLegendsLauncher", StringComparison.OrdinalIgnoreCase) ||
+               name.StartsWith("StrongholdLauncher", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static string ComputeSha256Shared(string filePath)
+    {
+        using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 256 * 1024);
+        using var sha = SHA256.Create();
+        var digest = sha.ComputeHash(fs);
+        return Convert.ToHexString(digest).ToLowerInvariant();
+    }
+
+    internal static async Task<(Dictionary<string, string> Hashes, LauncherHashStats Stats)> ComputeLauncherFileHashesAsync(
+        string appDir,
+        IProgress<LauncherUpdateProgress>? progress = null,
+        CancellationToken ct = default,
+        string? cachePathOverride = null)
+    {
+        var sw = Stopwatch.StartNew();
+        var normRoot = Path.GetFullPath(appDir).TrimEnd('\\', '/');
+        var cachePath = cachePathOverride ?? Path.Combine(LocalSettingsStore.AppDataDir, "launcher_hash_cache.json");
+
         progress?.Report(new LauncherUpdateProgress("در حال بررسی فایل‌های فعلی لانچر...", 0, null, 0, 0, true));
 
-        var appDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
-        var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var file in Directory.GetFiles(appDir, "*.*", SearchOption.AllDirectories))
+        var candidates = EnumerateLauncherCandidateFiles(normRoot);
+        int total = candidates.Count;
+
+        var cachedEntries = new Dictionary<string, LauncherHashCacheEntry>(StringComparer.OrdinalIgnoreCase);
+        try
         {
-            var ext = Path.GetExtension(file);
-            if (ext.Equals(".log", StringComparison.OrdinalIgnoreCase) || ext.Equals(".tmp", StringComparison.OrdinalIgnoreCase))
-                continue;
-            var rel = Path.GetRelativePath(appDir, file);
-            hashes[rel] = await Hashing.ComputeSha256Async(file, ct).ConfigureAwait(false);
+            if (File.Exists(cachePath))
+            {
+                var cache = JsonSerializer.Deserialize<LauncherHashCacheFile>(await File.ReadAllTextAsync(cachePath, ct).ConfigureAwait(false));
+                if (cache != null &&
+                    cache.Version == HashCacheSchemaVersion &&
+                    string.Equals(cache.AppDir, normRoot, StringComparison.OrdinalIgnoreCase) &&
+                    cache.Entries != null)
+                {
+                    cachedEntries = new Dictionary<string, LauncherHashCacheEntry>(cache.Entries, StringComparer.OrdinalIgnoreCase);
+                }
+            }
+        }
+        catch { }
+
+        var hashes = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var nextCache = new ConcurrentDictionary<string, LauncherHashCacheEntry>(StringComparer.OrdinalIgnoreCase);
+        var toHash = new List<(string FullPath, string RelativePath, long Size, long MtimeTicks)>();
+        int cacheHits = 0;
+        bool cacheDirty = false;
+
+        foreach (var item in candidates)
+        {
+            if (!ShouldAlwaysRehash(item.RelativePath) &&
+                cachedEntries.TryGetValue(item.RelativePath, out var ce) &&
+                ce.Size == item.Size &&
+                ce.MtimeTicks == item.MtimeTicks &&
+                ce.Sha256.Length == 64)
+            {
+                hashes[item.RelativePath] = ce.Sha256;
+                nextCache[item.RelativePath] = ce;
+                cacheHits++;
+            }
+            else
+            {
+                toHash.Add(item);
+                cacheDirty = true;
+            }
+        }
+
+        if (nextCache.Count + toHash.Count != cachedEntries.Count)
+            cacheDirty = true;
+
+        int done = cacheHits;
+        int hashedFiles = 0;
+        int skippedFiles = 0;
+        long hashedBytes = 0;
+        long lastReportMs = -200;
+
+        if (total > 0)
+        {
+            progress?.Report(new LauncherUpdateProgress(
+                $"در حال بررسی فایل‌های فعلی لانچر... ({done}/{total})",
+                0, null, 0, Math.Clamp(done * 100.0 / total, 0, 100), false));
+        }
+
+        if (toHash.Count > 0)
+        {
+            var dop = Math.Clamp(Environment.ProcessorCount, 2, 4);
+            var reportLock = new object();
+            await Parallel.ForEachAsync(toHash, new ParallelOptions
+            {
+                MaxDegreeOfParallelism = dop,
+                CancellationToken = ct
+            }, (item, _) =>
+            {
+                try
+                {
+                    var sha = ComputeSha256Shared(item.FullPath);
+                    hashes[item.RelativePath] = sha;
+                    nextCache[item.RelativePath] = new LauncherHashCacheEntry
+                    {
+                        Size = item.Size,
+                        MtimeTicks = item.MtimeTicks,
+                        Sha256 = sha
+                    };
+                    Interlocked.Increment(ref hashedFiles);
+                    Interlocked.Add(ref hashedBytes, item.Size);
+                }
+                catch
+                {
+                    Interlocked.Increment(ref skippedFiles);
+                }
+
+                var curDone = Interlocked.Increment(ref done);
+                var nowMs = sw.ElapsedMilliseconds;
+                bool shouldReport = curDone == total;
+                if (!shouldReport)
+                {
+                    lock (reportLock)
+                    {
+                        if (nowMs - lastReportMs >= 100)
+                        {
+                            lastReportMs = nowMs;
+                            shouldReport = true;
+                        }
+                    }
+                }
+                if (shouldReport && total > 0)
+                {
+                    progress?.Report(new LauncherUpdateProgress(
+                        $"در حال بررسی فایل‌های فعلی لانچر... ({curDone}/{total})",
+                        0, null, 0, Math.Clamp(curDone * 100.0 / total, 0, 100), false));
+                }
+                return ValueTask.CompletedTask;
+            }).ConfigureAwait(false);
+        }
+
+        if (cacheDirty && nextCache.Count > 0)
+        {
+            try
+            {
+                var dir = Path.GetDirectoryName(cachePath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                var cacheObj = new LauncherHashCacheFile
+                {
+                    Version = HashCacheSchemaVersion,
+                    AppDir = normRoot,
+                    Entries = new Dictionary<string, LauncherHashCacheEntry>(nextCache, StringComparer.OrdinalIgnoreCase)
+                };
+                var tmp = cachePath + ".tmp";
+                await File.WriteAllTextAsync(tmp, JsonSerializer.Serialize(cacheObj), new UTF8Encoding(false), ct).ConfigureAwait(false);
+                File.Move(tmp, cachePath, overwrite: true);
+            }
+            catch { }
+        }
+
+        sw.Stop();
+        var stats = new LauncherHashStats(total, cacheHits, hashedFiles, hashedBytes, skippedFiles, sw.ElapsedMilliseconds);
+        return (new Dictionary<string, string>(hashes, StringComparer.OrdinalIgnoreCase), stats);
+    }
+
+    public async Task<bool> DownloadAndApplyAsync(IProgress<LauncherUpdateProgress>? progress = null, CancellationToken ct = default)
+    {
+        var appDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
+        var (hashes, hashStats) = await ComputeLauncherFileHashesAsync(appDir, progress, ct).ConfigureAwait(false);
+
+        TelemetryService.Instance.LogLocalOnly(
+            hashStats.ElapsedMs > 15_000 ? "warning" : "info",
+            "updater",
+            "launcher_hash_scan",
+            $"Scanned {hashStats.TotalFiles} launcher files in {hashStats.ElapsedMs}ms (hits={hashStats.CacheHits}, hashed={hashStats.HashedFiles}, mb={hashStats.HashedBytes / (1024.0 * 1024.0):F1}, skipped={hashStats.SkippedFiles})");
+        if (hashStats.ElapsedMs > 15_000)
+        {
+            TelemetryService.Instance.ReportEvent(
+                "updater", "warning", "launcher_hash_slow", "SLOW_HASH_SCAN",
+                $"Launcher update hash scan took {hashStats.ElapsedMs}ms ({hashStats.TotalFiles} files, {hashStats.HashedFiles} hashed, {hashStats.HashedBytes / (1024.0 * 1024.0):F1} MB, hits={hashStats.CacheHits})");
         }
 
         progress?.Report(new LauncherUpdateProgress("در حال دریافت اطلاعات و حجم آپدیت از سرور...", 0, null, 0, 0, true));
@@ -210,12 +494,15 @@ public sealed class LauncherUpdater
         var updateUrl = $"{_api.BaseUrl}/api/updates/{ProjectName}/download-diff";
         EnsureSecureUpdateUrl(updateUrl, allowLocalHttp);
 
+        var serverSw = Stopwatch.StartNew();
         var req = new { ItemName = CoreItemName, CurrentVersion, FileHashes = hashes };
         using var httpReq = new HttpRequestMessage(HttpMethod.Post, updateUrl)
         {
             Content = JsonContent.Create(req)
         };
         using var resp = await _api.Http.SendAsync(httpReq, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        TelemetryService.Instance.LogLocalOnly("info", "updater", "launcher_diff_response",
+            $"download-diff responded HTTP {(int)resp.StatusCode} in {serverSw.ElapsedMilliseconds}ms (len={resp.Content.Headers.ContentLength?.ToString() ?? "?"})");
         if (resp.StatusCode == System.Net.HttpStatusCode.NoContent) return false;
         resp.EnsureSuccessStatusCode();
 

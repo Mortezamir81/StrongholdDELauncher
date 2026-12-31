@@ -160,7 +160,8 @@ public enum GraphicsPresetId
     Medium = 3,
     Low = 4,
     Potato = 5,
-    Custom = 6
+    Custom = 6,
+    Original = 7
 }
 
 public sealed class GraphicsProfileSettings
@@ -202,6 +203,7 @@ public sealed class GraphicsProfileSettings
     public bool CastleWeather { get; set; } = true;
     public int HighLodMode { get; set; } = 1;               // 0=Orig, 1=Smart 2.7x, 2=Always Full
     public float LodBias { get; set; } = -1.00f;            // -2.0..0.0
+    public bool StartOriginal { get; set; } = false;        // [textureswap] startoriginal=1 (classic 2006 visuals)
 
     // Optional Next-Gen Atmosphere
     public bool NextGenEnabled { get; set; } = false;

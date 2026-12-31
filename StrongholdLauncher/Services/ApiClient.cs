@@ -327,13 +327,28 @@ public sealed class ApiClient : IDisposable
         }
     }
 
+    public sealed record DiagCaptureUploadResult(
+        bool Ok,
+        int StatusCode,
+        long? CaptureId,
+        int SavedFiles,
+        int ExpectedFiles,
+        string? ErrorMessage);
+
     public async Task<bool> SendDiagCaptureAsync(
         string metaJson,
         IReadOnlyList<(string FileName, string ContentType, byte[] Bytes)> files,
         CancellationToken ct = default)
+        => (await SendDiagCaptureDetailedAsync(metaJson, files, timeoutSeconds: 30, ct).ConfigureAwait(false)).Ok;
+
+    public async Task<DiagCaptureUploadResult> SendDiagCaptureDetailedAsync(
+        string metaJson,
+        IReadOnlyList<(string FileName, string ContentType, byte[] Bytes)> files,
+        int timeoutSeconds = 90,
+        CancellationToken ct = default)
     {
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(TimeSpan.FromSeconds(30));
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 10, 180)));
         try
         {
             using var form = new MultipartFormDataContent();
@@ -345,26 +360,75 @@ public sealed class ApiClient : IDisposable
                 form.Add(content, "files", fileName);
             }
             using var resp = await Http.PostAsync($"{BaseUrl}/api/telemetry/diag-capture", form, timeoutCts.Token).ConfigureAwait(false);
+            var body = await resp.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
             {
+                var serverMsg = ExtractMsg(body);
                 TelemetryService.Instance.LogLocalOnly("warning", "game", "forensic_upload_http",
-                    $"diag-capture upload failed: HTTP {(int)resp.StatusCode} {resp.ReasonPhrase} (files={files.Count})");
-                return false;
+                    $"diag-capture upload failed: HTTP {(int)resp.StatusCode} {resp.ReasonPhrase} (files={files.Count}) msg={serverMsg}");
+                return new DiagCaptureUploadResult(
+                    Ok: false,
+                    StatusCode: (int)resp.StatusCode,
+                    CaptureId: null,
+                    SavedFiles: 0,
+                    ExpectedFiles: files.Count,
+                    ErrorMessage: string.IsNullOrWhiteSpace(serverMsg)
+                        ? $"سرور پاسخ خطا داد (HTTP {(int)resp.StatusCode})."
+                        : $"خطای سرور (HTTP {(int)resp.StatusCode}): {serverMsg}");
             }
-            return true;
+
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                var r = doc.RootElement;
+                bool okFlag = r.TryGetProperty("ok", out var okEl) && okEl.ValueKind == JsonValueKind.True;
+                long? id = r.TryGetProperty("id", out var idEl) && idEl.TryGetInt64(out var idVal) ? idVal : null;
+                int saved = r.TryGetProperty("files", out var fEl) && fEl.TryGetInt32(out var fVal) ? fVal : 0;
+
+                if (!okFlag || !id.HasValue || id.Value <= 0)
+                {
+                    TelemetryService.Instance.LogLocalOnly("warning", "game", "forensic_upload_bad_ack",
+                        $"diag-capture returned HTTP 200 without valid confirmation: {body}");
+                    return new DiagCaptureUploadResult(false, (int)resp.StatusCode, id, saved, files.Count,
+                        "سرور تاییدیه معتبری برای ثبت فایل‌ها برنگرداند.");
+                }
+                if (files.Count > 0 && saved <= 0)
+                {
+                    TelemetryService.Instance.LogLocalOnly("warning", "game", "forensic_upload_zero_files",
+                        $"diag-capture #{id} saved 0 of {files.Count} files.");
+                    return new DiagCaptureUploadResult(false, (int)resp.StatusCode, id, 0, files.Count,
+                        $"سرور درخواست را گرفت (#{id}) اما هیچ فایلی ذخیره نشد (0/{files.Count}).");
+                }
+                return new DiagCaptureUploadResult(true, (int)resp.StatusCode, id, saved, files.Count, null);
+            }
+            catch (Exception pex)
+            {
+                TelemetryService.Instance.LogLocalOnly("warning", "game", "forensic_upload_parse",
+                    $"diag-capture returned unparseable 200 body: {body}", pex);
+                return new DiagCaptureUploadResult(false, (int)resp.StatusCode, null, 0, files.Count,
+                    "پاسخ سرور قابل تایید نبود (JSON نامعتبر).");
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            TelemetryService.Instance.LogLocalOnly("warning", "game", "forensic_upload_timeout",
+                $"diag-capture upload timed out after {timeoutSeconds}s (files={files.Count})");
+            return new DiagCaptureUploadResult(false, 0, null, 0, files.Count,
+                $"زمان ارسال به پایان رسید ({timeoutSeconds} ثانیه). سرعت یا پایداری اینترنت را بررسی کنید.");
         }
         catch (Exception ex)
         {
             TelemetryService.Instance.LogLocalOnly("warning", "game", "forensic_upload_error",
                 $"diag-capture upload threw exception (files={files.Count})", ex);
-            return false;
+            return new DiagCaptureUploadResult(false, 0, null, 0, files.Count,
+                $"خطا در ارتباط با سرور: {ex.Message}");
         }
     }
 
     public async Task<bool> SendPerfReportAsync(object payload, CancellationToken ct = default)
     {
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(TimeSpan.FromSeconds(10));
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(30));
         try
         {
             using var resp = await Http.PostAsJsonAsync($"{BaseUrl}/api/telemetry/perf", payload, timeoutCts.Token).ConfigureAwait(false);
