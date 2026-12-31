@@ -27,7 +27,7 @@ public sealed class GameCrashMonitorService
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex Sh2CrashRx = new(@"^CRASH\?", RegexOptions.Compiled);
 
-    public event Action<string>? DxvkNoAdapterDetected;
+    public event Action<string, bool, string>? NativeRendererFallbackSuggested;
     public event Action<string, string>? SafeModeFallbackSuggested;
 
     internal static bool DetectAmdVlkShadowCrash(string? eventLogText, string? sh2LogText, out string detail)
@@ -219,7 +219,7 @@ public sealed class GameCrashMonitorService
 
                 bool sh2HasCrash = sh2Changed && FileContainsRegex(sh2Path, Sh2CrashRx);
                 bool sh2P2HasCrash = sh2P2Changed && FileContainsRegex(sh2P2Path, Sh2CrashRx);
-                var d3d9Analysis = d3d9Changed ? AnalyzeDxvkLogFile(d3d9Path) : (HasError: false, NoAdapter: false, Detail: (string?)null);
+                var d3d9Analysis = d3d9Changed ? AnalyzeDxvkLogFile(d3d9Path) : (HasError: false, NoAdapter: false, DeviceLost: false, Detail: (string?)null);
                 bool d3d9HasErr = d3d9Analysis.HasError;
 
                 // Always report newly discovered Windows Event Log crashes/hangs
@@ -232,7 +232,7 @@ public sealed class GameCrashMonitorService
                     bool sh2Matches = sh2Changed && sh2Snap.LastWriteUtc <= maxLogTimeUtc;
                     bool sh2P2Matches = sh2P2Changed && sh2P2Snap.LastWriteUtc <= maxLogTimeUtc;
                     bool d3d9Matches = d3d9Changed && d3d9Snap.LastWriteUtc <= maxLogTimeUtc;
-                    var d3d9MatchAnalysis = d3d9Matches ? d3d9Analysis : (HasError: false, NoAdapter: false, Detail: (string?)null);
+                    var d3d9MatchAnalysis = d3d9Matches ? d3d9Analysis : (HasError: false, NoAdapter: false, DeviceLost: false, Detail: (string?)null);
                     var note = ((sh2Changed && !sh2Matches) || (sh2P2Changed && !sh2P2Matches) || (d3d9Changed && !d3d9Matches))
                         ? "\nNote: Newer log files in gameDir were skipped because they were written after this Event Log crash."
                         : string.Empty;
@@ -343,8 +343,15 @@ public sealed class GameCrashMonitorService
 
         var sh2HasCrash = sh2Updated && FileContainsRegex(sh2Path, Sh2CrashRx);
         var sh2P2HasCrash = sh2P2Updated && FileContainsRegex(sh2P2Path, Sh2CrashRx);
-        var d3d9Analysis = d3d9Updated ? AnalyzeDxvkLogFile(d3d9Path) : (HasError: false, NoAdapter: false, Detail: (string?)null);
+        var d3d9Analysis = d3d9Updated ? AnalyzeDxvkLogFile(d3d9Path) : (HasError: false, NoAdapter: false, DeviceLost: false, Detail: (string?)null);
         var d3d9HasErr = d3d9Analysis.HasError;
+
+        bool gtxDeviceLost = d3d9Analysis.DeviceLost && VulkanProbeService.IsGtx750TiPreferred(hw?.VulkanReport);
+        if (d3d9Analysis.NoAdapter || gtxDeviceLost)
+        {
+            try { NativeRendererFallbackSuggested?.Invoke(gameDir, !d3d9Analysis.NoAdapter, d3d9Analysis.Detail ?? string.Empty); }
+            catch { }
+        }
 
         bool forensicArmed = diagCtx?.Armed == true;
         if (forensicArmed || File.Exists(Path.Combine(gameDir, DiagSessionService.CaptureDirName, DiagSessionService.ReportFileName)))
@@ -394,7 +401,6 @@ public sealed class GameCrashMonitorService
             category = "game_dxvk_error";
             errorType = "DXVK_NO_ADAPTER";
             message = $"StrongholdLegends.exe exited because DXVK found no compatible Vulkan adapter (0x{uExit:X8}) after {durationSec:0.0}s.{FormatDetailSuffix(d3d9Analysis.Detail)}";
-            try { DxvkNoAdapterDetected?.Invoke(d3d9Analysis.Detail ?? string.Empty); } catch { }
         }
         else if (isCrashNtStatus || hasEventCrash)
         {
@@ -699,13 +705,14 @@ public sealed class GameCrashMonitorService
         return m.Success ? m.Groups[1].Value.Trim() : "unknown module";
     }
 
-    internal static (bool HasError, bool NoAdapter, string? Detail) AnalyzeDxvkLogText(string logText)
+    internal static (bool HasError, bool NoAdapter, bool DeviceLost, string? Detail) AnalyzeDxvkLogText(string logText)
     {
         if (string.IsNullOrWhiteSpace(logText))
-            return (false, false, null);
+            return (false, false, false, null);
 
         bool hasErr = false;
         bool noAdapter = false;
+        bool deviceLost = false;
         var reasons = new List<string>();
         string? lastDevice = null;
 
@@ -740,6 +747,7 @@ public sealed class GameCrashMonitorService
             else if (DxvkErrRx.IsMatch(line))
             {
                 hasErr = true;
+                deviceLost |= line.Contains("VK_ERROR_DEVICE_LOST", StringComparison.OrdinalIgnoreCase);
             }
         }
 
@@ -748,10 +756,10 @@ public sealed class GameCrashMonitorService
         string? detail = noAdapter
             ? (reasons.Count > 0 ? string.Join(" | ", reasons) : "DXVK reported no compatible Vulkan 1.3 adapter.")
             : null;
-        return (hasErr, noAdapter, detail);
+        return (hasErr, noAdapter, deviceLost, detail);
     }
 
-    private static (bool HasError, bool NoAdapter, string? Detail) AnalyzeDxvkLogFile(string path)
+    private static (bool HasError, bool NoAdapter, bool DeviceLost, string? Detail) AnalyzeDxvkLogFile(string path)
     {
         try
         {
@@ -761,7 +769,7 @@ public sealed class GameCrashMonitorService
         }
         catch
         {
-            return (false, false, null);
+            return (false, false, false, null);
         }
     }
 

@@ -452,7 +452,13 @@ internal static class Program
         Expect(!repCpu.IsCompatible && !repCpu.IsDxvk24Compatible && repCpu.BestAvailableTier == DxvkTier.None,
             "VK-05 CPU rasterizer must not satisfy hardware Vulkan check");
 
-        // Case 5b: Dual-DXVK selection & ApplyDxvkVariantIfPresent file swap + dxvk.conf toggle
+        var gtx750Ti = VulkanProbeService.CreateDeviceReport("NVIDIA GeForce GTX 750 Ti", 0x10DE, 0x1380, 2, vk13, 0,
+            new HashSet<string> { "VK_KHR_load_store_op_none", "VK_KHR_maintenance5" });
+        var rep750Ti = VulkanProbeService.Evaluate(true, true, [gtx750Ti], []);
+        var repMixed = VulkanProbeService.Evaluate(true, true, [gtx750Ti, rtx14], []);
+        Expect(rep750Ti.IsCompatible, "GTX 750 Ti reproduces the capability report from the affected machine");
+
+        // Dual-DXVK selection, DLL swap and dxvk.conf toggle
         var tmpGame = Path.Combine(Path.GetTempPath(), "shl_dxvk_test_" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -460,7 +466,9 @@ internal static class Program
             File.WriteAllText(Path.Combine(tmpGame, "d3d9.dll"), "ORIG");
             File.WriteAllText(Path.Combine(tmpGame, "dxvk.conf"), "d3d9.presentInterval = 1\nd3d9.cachedWriteOnlyBuffers = True\n");
 
-            // Without _remaster\dxvk\d3d9_v2.bin: Ariangh resolves to None (shows warning modal)
+            // Without the compatibility bundle, the launcher uses native Direct3D 9.
+            Expect(MainViewModel.ResolveEffectiveDxvkTier(rep750Ti, tmpGame) == DxvkTier.None,
+                "GTX 750 Ti falls back to native without DXVK 2.4.1");
             Expect(MainViewModel.ResolveEffectiveDxvkTier(repOld, tmpGame) == DxvkTier.None, "DXVK-01 no fallback bundle -> None");
             Expect(!GameConfigService.ApplyDxvkVariantIfPresent(tmpGame, DxvkTier.V2_4), "DXVK-02 missing bundle returns false");
             Expect(File.ReadAllText(Path.Combine(tmpGame, "d3d9.dll")) == "ORIG", "DXVK-02 preserves d3d9.dll when bundle missing");
@@ -473,6 +481,11 @@ internal static class Program
             Expect(MainViewModel.ResolveEffectiveDxvkTier(repOld, tmpGame) == DxvkTier.V2_4, "DXVK-03 Ariangh with bundle -> V2_4");
             Expect(MainViewModel.ResolveEffectiveDxvkTier(repHybridOk, tmpGame) == DxvkTier.V3_1, "DXVK-04 modern GPU -> V3_1");
             Expect(MainViewModel.ResolveEffectiveDxvkTier(repUhdOnly, tmpGame) == DxvkTier.None, "DXVK-05 Vulkan 1.2-only -> None");
+
+            Expect(MainViewModel.ResolveEffectiveDxvkTier(rep750Ti, tmpGame) == DxvkTier.V2_4,
+                "GTX 750 Ti prefers DXVK 2.4.1 despite passing the v3 probe");
+            Expect(MainViewModel.ResolveEffectiveDxvkTier(repMixed, tmpGame) == DxvkTier.V3_1,
+                "A preferred modern GPU keeps DXVK 3.1.1 even when a GTX 750 Ti is also present");
 
             // Swap to V2_4
             Expect(GameConfigService.ApplyDxvkVariantIfPresent(tmpGame, DxvkTier.V2_4), "DXVK-06 apply V2_4 succeeds");
@@ -568,7 +581,11 @@ internal static class Program
 
         // Case 9: Standard DXVK err: line still sets HasError=true and NoAdapter=false
         var aStdErr = GameCrashMonitorService.AnalyzeDxvkLogText("err:   DxvkDevice: WaitForIdle failed");
-        Expect(aStdErr.HasError && !aStdErr.NoAdapter, "VK-09 standard err: must set HasError only");
+        Expect(aStdErr.HasError && !aStdErr.NoAdapter && !aStdErr.DeviceLost, "VK-09 standard err: must set HasError only");
+        var aDeviceLost = GameCrashMonitorService.AnalyzeDxvkLogText(
+            "err:   DxvkSubmissionQueue: Command submission failed: VK_ERROR_DEVICE_LOST");
+        Expect(aDeviceLost.HasError && aDeviceLost.DeviceLost && !aDeviceLost.NoAdapter,
+            "A lost Vulkan device can trigger fallback independently of no-adapter detection");
 
         // Case 10: GpuPreferenceService merge & eligibility rules
         Expect(!GpuPreferenceService.ShouldApplyHighPerformance([arianghDxgi[1]]), "GPU-01 single GPU skipped");
@@ -863,7 +880,7 @@ internal static class Program
             Expect(parsedIps.Length == 1 && parsedIps[0].ToString() == "185.143.234.10",
                 "FIX-10 ParseDohIpv4Response filters to public A records only");
 
-            // 7) IsNoVulkanSystem distinguishes HD 5450 (no Vulkan) vs RX 580 (Vulkan 1.3 loader + GPU)
+            // 7) Missing Vulkan and hardware with incompatible Vulkan both use the native renderer.
             var noVk = new VulkanCompatibilityReport { HasLoader32 = false, IsCompatible = false, IsDxvk24Compatible = false };
             var hasVk = new VulkanCompatibilityReport
             {
@@ -872,8 +889,9 @@ internal static class Program
                 IsDxvk24Compatible = false,
                 Devices = [new VulkanDeviceReport { Name = "RX 580", DeviceType = "Discrete" }]
             };
-            Expect(MainViewModel.IsNoVulkanSystem(noVk) && !MainViewModel.IsNoVulkanSystem(hasVk),
-                "FIX-11 IsNoVulkanSystem distinguishes non-Vulkan from outdated driver");
+            Expect(MainViewModel.ResolveEffectiveDxvkTier(noVk, tmpDir) == DxvkTier.None &&
+                   MainViewModel.ResolveEffectiveDxvkTier(hasVk, tmpDir) == DxvkTier.None,
+                "FIX-11 Native renderer is available even when Vulkan enumerates incompatible hardware");
 
             // 8) Radeon HD 5450 (512MB) recommendation & Low-VRAM Native fallback overrides
             var hd5450Profile = GraphicsPresetService.GetSimulatedProfiles().First(p => p.Id == "potato_hd5450").Profile!;

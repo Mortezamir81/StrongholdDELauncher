@@ -1783,6 +1783,9 @@
                                                     </Grid>
                                                     <TextBlock Text="{Binding CpuDisplay}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" FlowDirection="LeftToRight" HorizontalAlignment="Left" Margin="0,6,0,6" />
                                                     <TextBlock Text="{Binding PrereqDetailText}" FontSize="11.5" Foreground="{StaticResource TextDimBrush}" FlowDirection="LeftToRight" HorizontalAlignment="Left" />
+                                                    <TextBlock FontSize="11.5" Margin="0,6,0,0">
+                                                        <Hyperlink Command="{Binding OpenDirectXDownloadCommand}" Foreground="#93C5FD">دریافت DirectX</Hyperlink>
+                                                    </TextBlock>
                                                     <TextBlock FontSize="11.5" Foreground="#93C5FD" Margin="0,7,0,0">
                                                         <Run Text="پریست گرافیکی فعال: " /><Run Text="{Binding GraphicsPresetBadge, Mode=OneWay}" FlowDirection="LeftToRight" FontWeight="Bold" />
                                                         <Run Text="   •   پیشنهاد سیستم: " /><Run Text="{Binding RecommendedGraphicsLabel, Mode=OneWay}" FlowDirection="LeftToRight" FontWeight="Bold" />
@@ -2259,9 +2262,8 @@
                         <TextBlock Text="{Binding GpuDriverAlertDetails}" FontSize="13" LineHeight="23" TextWrapping="Wrap" Margin="0,12,0,20" />
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
                             <Button Style="{StaticResource PrimaryButton}" Height="40" Padding="22,0" FontSize="13" Content="بررسی مجدد" Command="{Binding RecheckGpuDriverCommand}" />
-                            <Button Style="{StaticResource SecondaryButton}" Content="اجرا به هر حال" Margin="10,0,0,0"
-                                    Command="{Binding LaunchIgnoringGpuDriverCommand}"
-                                    Visibility="{Binding GpuDriverAlertCanForceLaunch, Converter={StaticResource BoolToVis}}" />
+                            <Button Style="{StaticResource SecondaryButton}" Content="اجرا با Direct3D 9" Margin="10,0,0,0"
+                                    Command="{Binding LaunchNativeD3d9Command}" />
                             <Button Style="{StaticResource SecondaryButton}" Content="بستن" Margin="10,0,0,0" Command="{Binding DismissGpuDriverAlertCommand}" />
                         </StackPanel>
                     </StackPanel>

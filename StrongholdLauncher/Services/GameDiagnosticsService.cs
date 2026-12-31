@@ -501,7 +501,7 @@ public static class GameDiagnosticsService
 
         if (rep.HasD3d9Log)
         {
-            var (_, noAdapter, _) = GameCrashMonitorService.AnalyzeDxvkLogText(d3d9Text!);
+            var (_, noAdapter, _, _) = GameCrashMonitorService.AnalyzeDxvkLogText(d3d9Text!);
             if (noAdapter) rep.Anomalies.Add("DXVK_NO_ADAPTER");
         }
 

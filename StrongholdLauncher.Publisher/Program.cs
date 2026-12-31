@@ -115,9 +115,19 @@ internal static class Program
         if (notes.Count == 0)
             notes.Add($"انتشار نسخه {version}");
 
+        const string cacheBuilderName = "cache_builder.exe";
+        var nestedCacheBuilder = Path.Combine(sourceDir, "_remaster", "tools", cacheBuilderName);
+        var cacheBuilderSource = opts.TryGetValue("cache-builder", out var cbOpt) && !string.IsNullOrWhiteSpace(cbOpt)
+            ? Path.GetFullPath(cbOpt)
+            : File.Exists(nestedCacheBuilder) ? nestedCacheBuilder : Path.Combine(sourceDir, cacheBuilderName);
+        if (!File.Exists(cacheBuilderSource))
+            return Error($"Required cache builder not found: '{cacheBuilderSource}'. Supply a built cache_builder.exe.");
+
         var allFiles = Directory.GetFiles(sourceDir, "*.*", SearchOption.AllDirectories)
             .Select(full => (Full: full, Rel: Path.GetRelativePath(sourceDir, full).Replace('\\', '/')))
-            .Where(x => !ShouldExclude(x.Rel, includeShaderCache))
+            .Where(x => !x.Rel.Equals(cacheBuilderName, StringComparison.OrdinalIgnoreCase) &&
+                        !ShouldExclude(x.Rel, includeShaderCache))
+            .Append((Full: cacheBuilderSource, Rel: cacheBuilderName))
             .OrderBy(x => x.Rel, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
@@ -194,35 +204,7 @@ internal static class Program
             });
         }
 
-        // Also check --cache-builder or _remaster/tools/cache_builder.exe to bundle if not already in game root
         var newSet = new HashSet<string>(manifestFiles.Select(f => f.Path), StringComparer.OrdinalIgnoreCase);
-        var cbSrc = opts.TryGetValue("cache-builder", out var cbOpt) && !string.IsNullOrWhiteSpace(cbOpt)
-            ? Path.GetFullPath(cbOpt)
-            : Path.Combine(sourceDir, "_remaster", "tools", "cache_builder.exe");
-        if (File.Exists(cbSrc) && !newSet.Contains("cache_builder.exe"))
-        {
-            var fi = new FileInfo(cbSrc);
-            var sha = await Hashing.ComputeSha256Async(cbSrc);
-            var objRel = $"{sha[..2]}/{sha}.zst";
-            var objFull = Path.Combine(objectsDir, sha[..2], $"{sha}.zst");
-            bool isNew = !prevMap.TryGetValue("cache_builder.exe", out var oldCb);
-            bool isChanged = !isNew && !string.Equals(oldCb!.Sha256, sha, StringComparison.OrdinalIgnoreCase);
-            if (isNew) { added++; cacheAffected = true; }
-            else if (isChanged) { changed++; cacheAffected = true; }
-            else unchanged++;
-            long compSize = File.Exists(objFull) ? new FileInfo(objFull).Length : fi.Length;
-            if (!File.Exists(objFull) && !dryRun)
-            {
-                await ZstdHelper.CompressFileAsync(cbSrc, objFull, level);
-                compSize = new FileInfo(objFull).Length;
-            }
-            if (isNew || isChanged) patchComp += compSize;
-            manifestFiles.Add(new ManifestFile { Path = "cache_builder.exe", Size = fi.Length, Sha256 = sha, CompressedSize = compSize, ObjectPath = objRel, Compression = "zstd" });
-            newSet.Add("cache_builder.exe");
-            totalRaw += fi.Length;
-            totalComp += compSize;
-            Console.WriteLine($"  [+] Bundled cache_builder.exe from {cbSrc}");
-        }
 
         // Auto-bundle CPU SIMD variants under _remaster/cpu/*.bin (NOT root *.asi, which Mss32.dll auto-loads all at once!)
         var variantPairs = new (string SrcRel, string DstRel)[]

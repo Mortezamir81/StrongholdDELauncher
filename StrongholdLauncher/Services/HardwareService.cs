@@ -130,6 +130,13 @@ public sealed class HardwareService
         catch { return "نامشخص"; }
     }
 
+    internal static string[] GetMissingLegacyDirectX(string gameDir, string? executableDir = null) =>
+        new[] { "d3dx9_41.dll", "d3dx9_43.dll" }
+            .Where(dll => !CheckDllExistsInSystem(dll, x86Wow64: true)
+                && (string.IsNullOrWhiteSpace(gameDir) || !File.Exists(Path.Combine(gameDir, dll)))
+                && (string.IsNullOrWhiteSpace(executableDir) || !File.Exists(Path.Combine(executableDir, dll))))
+            .ToArray();
+
     private static bool CheckDllExistsInSystem(string dllName, bool x86Wow64)
     {
         var dir = x86Wow64 && Environment.Is64BitOperatingSystem

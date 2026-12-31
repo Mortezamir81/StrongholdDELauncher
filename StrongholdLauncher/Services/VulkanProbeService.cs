@@ -190,6 +190,11 @@ public static class VulkanProbeService
         return report;
     }
 
+    internal static bool IsGtx750TiPreferred(VulkanCompatibilityReport? report) =>
+        report != null && report.Devices.Any(device =>
+            device.VendorId == 0x10DE && device.DeviceId == 0x1380 &&
+            string.Equals(device.Name, report.PreferredDeviceName, StringComparison.OrdinalIgnoreCase));
+
     public static VulkanDeviceReport CreateDeviceReport(
         string name,
         uint vendorId,
