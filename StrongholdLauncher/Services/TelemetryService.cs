@@ -225,7 +225,8 @@ public sealed class TelemetryService : IDisposable
 
             WriteErrorLogLine(reportId, cleanSeverity, cleanSource, cleanCategory, cleanErrorType, cleanMessage, cleanDetails, username, exitCode, sessionDurationSec);
 
-            if (!sendToServer || !_enabled)
+            // In offline mode the report is logged locally only — never queued or uploaded.
+            if (!sendToServer || !_enabled || OfflineMode.Enabled)
                 return reportId;
 
             string? sysInfo = null;

@@ -204,6 +204,8 @@ public sealed class LauncherUpdater
 
     public async Task<LauncherUpdateInfo?> CheckAsync(CancellationToken ct = default)
     {
+        if (OfflineMode.Enabled)
+            return null; // fully offline: never contact the update server
         try
         {
             var payload = new { CurrentVersions = new Dictionary<string, string> { [CoreItemName] = CurrentVersion } };
@@ -469,6 +471,9 @@ public sealed class LauncherUpdater
 
     public async Task<bool> DownloadAndApplyAsync(IProgress<LauncherUpdateProgress>? progress = null, CancellationToken ct = default)
     {
+        if (OfflineMode.Enabled)
+            return false; // fully offline: never contact the update server
+
         var appDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
         var (hashes, hashStats) = await ComputeLauncherFileHashesAsync(appDir, progress, ct).ConfigureAwait(false);
 

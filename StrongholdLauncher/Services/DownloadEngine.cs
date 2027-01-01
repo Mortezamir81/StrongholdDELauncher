@@ -170,6 +170,8 @@ public sealed class DownloadEngine
         Action<string>? onAntivirusBlocked,
         CancellationToken ct)
     {
+        if (OfflineMode.Enabled)
+            throw new IOException(OfflineMode.BlockedMessage); // fully offline: never download from the server
         Directory.CreateDirectory(installDir);
         var stagingDir = Path.Combine(installDir, ".launcher_staging");
         Directory.CreateDirectory(stagingDir);

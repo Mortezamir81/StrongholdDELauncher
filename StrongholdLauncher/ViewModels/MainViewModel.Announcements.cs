@@ -184,7 +184,8 @@ public sealed partial class MainViewModel
 
         Announcements.CollectionChanged += (_, _) => NotifyAnnouncementCalloutChanged();
 
-        if (skipOnlineInit)
+        // In offline mode there is no server to fetch announcements from — do not seed previews either.
+        if (skipOnlineInit && !OfflineMode.Enabled)
         {
             SeedPreviewAnnouncements();
         }

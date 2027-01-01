@@ -1656,6 +1656,7 @@
                                             </Grid>
                                             <TextBlock Text="آدرس سرور (HTTPS):" FontSize="12" Foreground="{StaticResource TextMutedBrush}" />
                                             <TextBox Style="{StaticResource DarkTextBox}" FlowDirection="LeftToRight" Text="{Binding SettingServerUrl}" Margin="0,6,0,14" />
+                                            <CheckBox Content="حالت آفلاین — بدون هیچ‌گونه ارتباط با سرور" IsChecked="{Binding SettingOfflineMode}" Foreground="#FDE68A" Margin="0,0,0,14" />
                                             <!-- DEBUG-only Local Server Override (completely hidden in Release builds!) -->
                                             <Border Background="#1A160E" BorderBrush="#6B4F1D" BorderThickness="1" CornerRadius="10" Padding="14,11" Margin="0,0,0,14"
                                                     Visibility="{Binding IsDevMode, Converter={StaticResource BoolToVis}}">

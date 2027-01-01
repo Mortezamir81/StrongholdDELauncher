@@ -90,6 +90,7 @@ public sealed class ApiClient : IDisposable
 
     public async Task<GamePackIndex?> TryGetPackIndexAsync(string gameId, CancellationToken ct = default, Action<string>? diagLog = null)
     {
+        if (OfflineMode.Enabled) return null; // fully offline: no server communication
         var sw = System.Diagnostics.Stopwatch.StartNew();
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
@@ -176,6 +177,11 @@ public sealed class ApiClient : IDisposable
     public string ResolveMediaUrl(string? rawUrl)
     {
         if (string.IsNullOrWhiteSpace(rawUrl)) return string.Empty;
+        // In offline mode never hand the UI a remote URL — WPF image controls would fetch it over the network.
+        if (OfflineMode.Enabled &&
+            (rawUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+             rawUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase)))
+            return string.Empty;
         if (rawUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
             rawUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
             return rawUrl;
@@ -186,6 +192,9 @@ public sealed class ApiClient : IDisposable
 
     public async Task<(GameManifest Manifest, bool SignatureValid)> GetSignedManifestAsync(string gameId, CancellationToken ct = default)
     {
+        if (OfflineMode.Enabled)
+            throw new InvalidOperationException("در حالت آفلاین، مانیفست از سرور در دسترس نیست.");
+
         var env = await Http.GetFromJsonAsync<SignedManifestEnvelope>(
             $"{BaseUrl}/api/game/{Uri.EscapeDataString(gameId)}/manifest", ct).ConfigureAwait(false)
             ?? throw new InvalidDataException("مانیفست بازی خالی است.");
@@ -202,6 +211,7 @@ public sealed class ApiClient : IDisposable
 
     public async Task<GameContentDto?> GetContentAsync(string gameId, CancellationToken ct = default)
     {
+        if (OfflineMode.Enabled) return null; // fully offline: no server communication
         try
         {
             return await Http.GetFromJsonAsync<GameContentDto>(
@@ -222,6 +232,7 @@ public sealed class ApiClient : IDisposable
 
     public async Task<List<AnnouncementItemDto>?> GetAnnouncementsAsync(int limit = 30, CancellationToken ct = default)
     {
+        if (OfflineMode.Enabled) return null; // fully offline: no server communication
         try
         {
             var res = await Http.GetFromJsonAsync<AnnouncementsResponseDto>(
@@ -243,6 +254,8 @@ public sealed class ApiClient : IDisposable
 
     public async Task<PulseFetchResult> GetPulseAsync(string gameId, string? ifNoneMatch, CancellationToken ct = default)
     {
+        if (OfflineMode.Enabled)
+            return new PulseFetchResult(Ok: false, NotModified: false, ETag: null, Pulse: null);
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(8));
         try
@@ -312,6 +325,7 @@ public sealed class ApiClient : IDisposable
         string? deviceId = null,
         CancellationToken ct = default)
     {
+        if (OfflineMode.Enabled) return null; // fully offline: no server communication
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
         try
@@ -348,6 +362,9 @@ public sealed class ApiClient : IDisposable
         int timeoutSeconds = 90,
         CancellationToken ct = default)
     {
+        if (OfflineMode.Enabled)
+            return new DiagCaptureUploadResult(Ok: false, StatusCode: 0, CaptureId: null,
+                SavedFiles: 0, ExpectedFiles: files.Count, ErrorMessage: OfflineMode.BlockedMessage);
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 10, 180)));
         try
@@ -428,6 +445,7 @@ public sealed class ApiClient : IDisposable
 
     public async Task<bool> SendPerfReportAsync(object payload, CancellationToken ct = default)
     {
+        if (OfflineMode.Enabled) return false; // fully offline: no server communication
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(30));
         try
@@ -444,6 +462,8 @@ public sealed class ApiClient : IDisposable
     // --- Auth ---
     public async Task<(bool Ok, string? Error, StoredSession? Session)> LoginAsync(string username, string password, CancellationToken ct = default)
     {
+        if (OfflineMode.Enabled)
+            return (false, OfflineMode.BlockedMessage, null); // fully offline: no server communication
         try
         {
             using var resp = await Http.PostAsJsonAsync($"{BaseUrl}/api/auth/login", new { username, password }, ct).ConfigureAwait(false);
@@ -475,6 +495,8 @@ public sealed class ApiClient : IDisposable
     public async Task<(bool Ok, string? Error, StoredSession? Session)> RegisterAsync(
         string username, string email, string phone, string password, CancellationToken ct = default)
     {
+        if (OfflineMode.Enabled)
+            return (false, OfflineMode.BlockedMessage, null); // fully offline: no server communication
         try
         {
             using var resp = await Http.PostAsJsonAsync($"{BaseUrl}/api/auth/register", new { username, email, phone, password }, ct).ConfigureAwait(false);
@@ -505,6 +527,7 @@ public sealed class ApiClient : IDisposable
 
     public async Task LogoutAsync()
     {
+        if (OfflineMode.Enabled) return; // fully offline: no server communication
         try { using var _ = await Http.PostAsync($"{BaseUrl}/api/auth/logout", null).ConfigureAwait(false); } catch { }
     }
 
@@ -512,6 +535,8 @@ public sealed class ApiClient : IDisposable
     public async Task<(bool Ok, int StatusCode, ErrorReportBatchResponseDto? Body)> SendErrorReportsBatchAsync(
         IReadOnlyList<ErrorReportDto> reports, CancellationToken ct = default)
     {
+        if (OfflineMode.Enabled)
+            return (false, 0, null); // fully offline: reports are logged locally only
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
         using var resp = await Http.PostAsJsonAsync(
@@ -534,17 +559,21 @@ public sealed class ApiClient : IDisposable
     // --- Tickets ---
     public async Task<List<TicketSummaryDto>> GetMyTicketsAsync(CancellationToken ct = default)
     {
+        if (OfflineMode.Enabled) return []; // fully offline: no server communication
         return await Http.GetFromJsonAsync<List<TicketSummaryDto>>($"{BaseUrl}/api/tickets/mine", ct).ConfigureAwait(false) ?? [];
     }
 
     public async Task<TicketDetailDto?> GetTicketDetailAsync(long id, CancellationToken ct = default)
     {
+        if (OfflineMode.Enabled) return null; // fully offline: no server communication
         return await Http.GetFromJsonAsync<TicketDetailDto>($"{BaseUrl}/api/tickets/{id}", ct).ConfigureAwait(false);
     }
 
     public async Task<(bool Ok, string? Error, long Id)> CreateTicketAsync(
         string title, string category, string body, string? systemInfo, string? attachmentPath, CancellationToken ct = default)
     {
+        if (OfflineMode.Enabled)
+            return (false, OfflineMode.BlockedMessage, 0); // fully offline: no server communication
         using var form = new MultipartFormDataContent();
         form.Add(new StringContent(title), "title");
         form.Add(new StringContent(category), "category");
@@ -582,6 +611,8 @@ public sealed class ApiClient : IDisposable
 
     public async Task<(bool Ok, string? Error)> ReplyTicketAsync(long id, string body, string? attachmentPath, CancellationToken ct = default)
     {
+        if (OfflineMode.Enabled)
+            return (false, OfflineMode.BlockedMessage); // fully offline: no server communication
         using var form = new MultipartFormDataContent();
         form.Add(new StringContent(body), "body");
         FileStream? attStream = null;
@@ -609,6 +640,8 @@ public sealed class ApiClient : IDisposable
 
     public async Task<(bool Ok, string? Error, List<ReplaySummaryDto> Items)> GetServerReplaysAsync(bool asAdmin, CancellationToken ct = default)
     {
+        if (OfflineMode.Enabled)
+            return (false, OfflineMode.BlockedMessage, []); // fully offline: no server communication
         var path = asAdmin
             ? $"{BaseUrl}/api/admin/replays?page=1&pageSize=100"
             : $"{BaseUrl}/api/replays/public?page=1&pageSize=100";
@@ -631,6 +664,8 @@ public sealed class ApiClient : IDisposable
 
     public async Task<(bool Ok, string? Error)> DownloadReplayAsync(long id, bool asAdmin, string destPath, CancellationToken ct = default)
     {
+        if (OfflineMode.Enabled)
+            return (false, OfflineMode.BlockedMessage); // fully offline: no server communication
         var url = asAdmin
             ? $"{BaseUrl}/api/admin/replays/{id}/download"
             : $"{BaseUrl}/api/replays/public/{id}/download";
@@ -680,7 +715,11 @@ public sealed class ApiClient : IDisposable
             PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
             EnableMultipleHttp2Connections = true,
             ConnectTimeout = TimeSpan.FromSeconds(20),
-            ConnectCallback = ConnectWithDnsResilienceAsync
+            // In offline mode never open a socket: fail fast at the transport layer with zero
+            // DNS lookups (system or DoH) and zero TCP attempts.
+            ConnectCallback = OfflineMode.Enabled
+                ? static (_, _) => throw new InvalidOperationException(OfflineMode.BlockedMessage)
+                : ConnectWithDnsResilienceAsync
         };
 
         if (s.AllowInsecureLocalhostDev)

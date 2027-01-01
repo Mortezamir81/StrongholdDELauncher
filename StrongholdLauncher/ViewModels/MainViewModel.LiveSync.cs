@@ -39,7 +39,8 @@ public sealed partial class MainViewModel
 
     private void InitializeLiveSyncSubsystem(bool skipOnlineInit)
     {
-        if (skipOnlineInit || _liveSyncStarted) return;
+        // In offline mode the pulse poller never starts — nothing may reach the server.
+        if (skipOnlineInit || OfflineMode.Enabled || _liveSyncStarted) return;
         _liveSyncStarted = true;
 
         _livePulseTimer = new DispatcherTimer();

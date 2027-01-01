@@ -359,6 +359,7 @@ public sealed partial class MainViewModel : ObservableObject
     private string _settingServerUrl;
     private bool _settingUseLocalServer;
     private string _settingLocalServerUrl;
+    private bool _settingOfflineMode;
     private string _settingInstallDir;
     private int _settingConcurrency;
     private int _settingBandwidthMbps;
@@ -554,10 +555,13 @@ public sealed partial class MainViewModel : ObservableObject
     public MainViewModel(bool skipOnlineInit = false)
     {
         Settings = _settingsStore.Load();
+        // Apply the persisted offline switch before any API call can be made so the whole
+        // launcher runs with zero server communication.
+        OfflineMode.Enabled = Settings.OfflineMode;
         _session = _sessionStore.Load();
         _isAuthenticated = _session != null;
         if (_session != null) _loggedInUser = _session.Username;
-        _isAuthOverlayOpen = !skipOnlineInit && _session == null;
+        _isAuthOverlayOpen = !skipOnlineInit && _session == null && !OfflineMode.Enabled;
 
         _api = new ApiClient(Settings, _session?.Token);
         _downloader = new DownloadEngine(_api);
@@ -595,6 +599,7 @@ public sealed partial class MainViewModel : ObservableObject
         _settingServerUrl = Settings.ServerBaseUrl;
         _settingUseLocalServer = Settings.UseLocalServerInDebug;
         _settingLocalServerUrl = string.IsNullOrWhiteSpace(Settings.LocalServerBaseUrl) ? "http://localhost:10507" : Settings.LocalServerBaseUrl;
+        _settingOfflineMode = Settings.OfflineMode;
         _settingInstallDir = Settings.GameInstallDir;
         _installModalPath = Settings.GameInstallDir;
         _installModalBuildCache = Settings.AutoBuildCachesAfterUpdate;
@@ -1261,6 +1266,18 @@ public sealed partial class MainViewModel : ObservableObject
     public string SettingServerUrl { get => _settingServerUrl; set => SetProperty(ref _settingServerUrl, value); }
     public bool SettingUseLocalServer { get => _settingUseLocalServer; set => SetProperty(ref _settingUseLocalServer, value); }
     public string SettingLocalServerUrl { get => _settingLocalServerUrl; set => SetProperty(ref _settingLocalServerUrl, value); }
+    public bool SettingOfflineMode
+    {
+        get => _settingOfflineMode;
+        set
+        {
+            if (SetProperty(ref _settingOfflineMode, value))
+            {
+                // Apply immediately so the launcher stops/starts all server communication on the fly.
+                OfflineMode.Enabled = value;
+            }
+        }
+    }
     public string SettingInstallDir { get => _settingInstallDir; set => SetProperty(ref _settingInstallDir, value); }
     public int SettingConcurrency { get => _settingConcurrency; set => SetProperty(ref _settingConcurrency, value); }
     public int SettingBandwidthMbps { get => _settingBandwidthMbps; set => SetProperty(ref _settingBandwidthMbps, value); }
@@ -1636,9 +1653,26 @@ public sealed partial class MainViewModel : ObservableObject
         return msg;
     }
 
+    private string OfflineStatusText()
+        => _isGameInstalled
+            ? (Settings.NeedsGameVerify
+                ? "حالت آفلاین — برای اجرای مسیر جدید، بررسی فایل‌ها لازم است."
+                : "حالت آفلاین — بازی آماده اجراست.")
+            : "حالت آفلاین فعال است — سرور در دسترس نیست.";
+
     public async Task InitializeOnlineAsync()
     {
         RefreshLocalGameState();
+        if (OfflineMode.Enabled)
+        {
+            // Fully offline: skip every server call (update check, content, announcements,
+            // pulse, signed manifest) and continue on the local install only.
+            IsServerOnline = false;
+            StatusMessage = OfflineStatusText();
+            UpdatePrimaryButtonLabel();
+            UpdatePrereqDisplay();
+            return;
+        }
         StatusMessage = "در حال اتصال به سرور...";
         try
         {
@@ -1885,7 +1919,7 @@ public sealed partial class MainViewModel : ObservableObject
             StatusMessage = "برای اجرای بازی ابتدا باید آپدیت اجباری را نصب کنید.";
             return false;
         }
-        if (Settings.NeedsGameVerify)
+        if (Settings.NeedsGameVerify && !OfflineMode.Enabled)
         {
             StatusMessage = "مسیر بازی تغییر کرده است — ابتدا فایل‌های بازی را بررسی کنید.";
             return false;
@@ -2065,6 +2099,13 @@ public sealed partial class MainViewModel : ObservableObject
     private async Task StartDownloadOrUpdateAsync(bool forceVerifyAll)
     {
         if (_isBusy) return;
+        if (OfflineMode.Enabled)
+        {
+            // In offline mode downloads/updates/verify-against-server are impossible by design.
+            StatusMessage = OfflineMode.BlockedMessage +
+                            (_isGameInstalled ? " بازی نصب‌شده را مستقیم می‌توانید اجرا کنید." : "");
+            return;
+        }
         IsBusy = true;
         IsPausing = false;
         IsPaused = false;
@@ -2780,6 +2821,8 @@ public sealed partial class MainViewModel : ObservableObject
     {
         var oldEffectiveUrl = _api.BaseUrl;
         Settings.ServerBaseUrl = SettingServerUrl.Trim().TrimEnd('/');
+        Settings.OfflineMode = SettingOfflineMode;
+        OfflineMode.Enabled = Settings.OfflineMode;
 #if DEBUG
         Settings.UseLocalServerInDebug = SettingUseLocalServer;
         Settings.LocalServerBaseUrl = string.IsNullOrWhiteSpace(SettingLocalServerUrl)

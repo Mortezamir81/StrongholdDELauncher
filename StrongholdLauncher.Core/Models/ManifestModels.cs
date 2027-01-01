@@ -460,6 +460,13 @@ public sealed class LauncherSettings
     public string ServerBaseUrl { get; set; } = "https://updater.alcatrack.ir";
     public bool UseLocalServerInDebug { get; set; } = false;
     public string LocalServerBaseUrl { get; set; } = "http://localhost:10507";
+
+    /// <summary>
+    /// When true (default), the launcher runs fully offline: no HTTP/DNS communication with any
+    /// server. Game content must already be present in GameInstallDir. Set to false to re-enable
+    /// online mode (server sync, downloads and updates).
+    /// </summary>
+    public bool OfflineMode { get; set; } = true;
     public string GameInstallDir { get; set; } = string.Empty;
     public string InstalledGameVersion { get; set; } = string.Empty;
     /// <summary>True after the user changes GameInstallDir until files in the new folder are verified.</summary>
